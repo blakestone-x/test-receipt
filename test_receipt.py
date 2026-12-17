@@ -85,11 +85,13 @@ def container(node, allowed):
         require(not (child.tail or "").strip(), f"unexpected text in {node.tag}")
 
 
-def check_counts(node, counts):
+def check_counts(node, counts, todo_failures):
     for key in ("tests", "failures", "errors", "skipped", "disabled"):
         if key in node.attrib:
             raw = node.get(key)
             actual = sum(counts.values()) if key == "tests" else counts[key]
+            if key == "failures":
+                actual += todo_failures
             require(re.fullmatch("[0-9]{1,10}", raw) and int(raw) == actual,
                     f"inconsistent {key} count")
 
@@ -118,8 +120,24 @@ def outcome(case):
         else:
             require(not len(item), "nested testcase details")
     marks = [OUTCOMES[item.tag] for item in case if item.tag in OUTCOMES]
+    if len(marks) == 2 and set(marks) == {"skipped", "failures"}:
+        skipped, failure = case.find("skipped"), case.find("failure")
+        # Node emits both markers and counts both in XML for an expected-failing
+        # TODO. The receipt counts the identity only once, as skipped.
+        if (
+            skipped.get("type") == "todo"
+            and "message" in skipped.attrib
+            and failure.get("type") == "testCodeFailure"
+            and "failure" in case.attrib
+            # For example, Node strips a final newline from the assertion
+            # message in the child attribute but leaves it in the case.
+            and failure.get("message") in (
+                case.get("failure"), case.get("failure").rstrip("\r\n")
+            )
+        ):
+            return "skipped", 1
     require(len(marks) <= 1, "multiple outcome markers")
-    return marks[0] if marks else "passed"
+    return (marks[0] if marks else "passed"), 0
 
 
 def position(report, suite, case):
@@ -135,10 +153,12 @@ def inspect_report(data, seen, report_number):
         container(root, {"testsuite"})
         require(len(root), "empty report")
     total = Counter()
+    all_todo_failures = 0
     suites = [root] if root.tag == "testsuite" else root
     for suite_number, suite in enumerate(suites, 1):
         container(suite, LOGS | {"properties", "testcase"})
         counts = Counter()
+        todo_failures = 0
         case_number = 0
         for child in suite:
             if child.tag == "properties":
@@ -149,7 +169,7 @@ def inspect_report(data, seen, report_number):
             else:
                 key = identity([suite.get("name"), child.get("classname"), child.get("name")])
                 case_number += 1
-                result = outcome(child)
+                result, todo_failure = outcome(child)
                 location = report_number, suite_number, case_number
                 previous = seen.get(key)
                 if previous is not None:
@@ -173,10 +193,12 @@ def inspect_report(data, seen, report_number):
                     raise ValueError(message)
                 seen[key] = location, result
                 counts[result] += 1
+                todo_failures += todo_failure
         require(counts, "empty suite")
-        check_counts(suite, counts)
+        check_counts(suite, counts, todo_failures)
         total.update(counts)
-    check_counts(root, total)
+        all_todo_failures += todo_failures
+    check_counts(root, total, all_todo_failures)
     return total
 
 

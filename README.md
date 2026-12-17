@@ -106,8 +106,13 @@ XML, not a rerun: timing alone changes the digest.
 - Testcases support `name`, `classname`, optional `time`, `file`, `line`, and
   at most one of `failure`, `error`, `skipped` as a child. No marker means
   pass. A redundant `failure` attribute is allowed only with a `failure`
-  child and never counts as a second failure. Text logs and suite properties are
-  ignored. A testcase may also have one `properties` element containing only
+  child and never counts as a second failure. One exception to the single
+  marker rule: Node's JUnit reporter can emit both a TODO skip and a test-code
+  failure for an expected-failing TODO. The failure messages must match, with
+  terminal CR/LF in the case attribute allowed. The receipt counts that identity once
+  as skipped (never passed) and still checks Node's overlapping XML failure
+  count. Other multi-marker shapes remain invalid. Text logs and suite
+  properties are ignored. A testcase may also have one `properties` element containing only
   empty `property` elements with `name` and `value` attributes, as emitted by
   pytest's `record_property` in xunit1. This metadata does not affect identity
   or outcome and is covered by the report digest. If supplied, suite/root

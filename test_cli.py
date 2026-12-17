@@ -122,6 +122,67 @@ class ReceiptTest(unittest.TestCase):
                 self.cli(2, self.put(xml))
                 self.assertFalse(self.receipt.exists())
 
+    def node_expected_failure_xml(self):
+        # Minimised output from Node 24's JUnit reporter.
+        return (
+            '<testsuites tests="3" failures="2" errors="0" skipped="1">'
+            '<testsuite name="cart" tests="3" failures="2" errors="0" skipped="1">'
+            '<testcase classname="cart" name="passes"/>'
+            '<testcase classname="cart" name="todo" failure="synthetic">'
+            '<skipped type="todo" message="pending cleanup"/>'
+            '<failure type="testCodeFailure" message="synthetic"/></testcase>'
+            '<testcase classname="cart" name="hard failure"><failure/></testcase>'
+            '</testsuite></testsuites>'
+        )
+
+    def test_node_expected_failure_counts_once_and_stays_blocked(self):
+        expected = self.put(
+            '[["cart","cart","passes"],["cart","cart","todo"],'
+            '["cart","cart","hard failure"]]', "expected.json")
+        path = self.put(self.node_expected_failure_xml())
+        for action in ("create", "verify"):
+            self.assertIn("BLOCK passed=1 failures=1 errors=0 skipped=1 missing=0 unexpected=0",
+                          self.cli(1, path, action=action, expected=expected))
+        self.assertNotIn("synthetic", self.receipt.read_text())
+        self.assertFalse(json.loads(self.receipt.read_text())["pass"])
+
+    def test_node_assertion_todo_allows_trimmed_terminal_newline(self):
+        xml = self.node_expected_failure_xml().replace(
+            'failure="synthetic"', 'failure="Expected a&#10;&#10;1 !== 2&#10;"').replace(
+            'message="synthetic"', 'message="Expected a&#10;&#10;1 !== 2"').replace(
+            'message="pending cleanup"', 'message="true"')
+        expected = self.put(
+            '[["cart","cart","passes"],["cart","cart","todo"],'
+            '["cart","cart","hard failure"]]', "expected.json")
+        path = self.put(xml)
+        for action in ("create", "verify"):
+            self.assertIn("failures=1 errors=0 skipped=1", self.cli(
+                1, path, action=action, expected=expected))
+        edited = xml.replace('message="Expected a&#10;&#10;1 !== 2"',
+                             'message="Expected a&#10;&#10;2 !== 1"')
+        self.assertIn("multiple outcome markers", self.cli(
+            2, self.put(edited), action="verify", expected=expected))
+
+    def test_only_explicit_node_todo_overlap_is_accepted(self):
+        xml = self.node_expected_failure_xml()
+        for old, new, diagnostic in [
+            ('type="todo"', 'type="skipped"', "multiple outcome markers"),
+            ('type="testCodeFailure"', 'type="other"', "multiple outcome markers"),
+            ('message="synthetic"', 'message="other"', "multiple outcome markers"),
+            (' failure="synthetic"', '', "multiple outcome markers"),
+            ('<skipped type="todo" message="pending cleanup"/>',
+             '<skipped type="todo"/>', "multiple outcome markers"),
+            ('failures="2"', 'failures="1"', "inconsistent failures count"),
+            ('tests="3"', 'tests="4"', "inconsistent tests count"),
+            ('skipped="1"', 'skipped="0"', "inconsistent skipped count"),
+        ]:
+            with self.subTest(old=old, new=new):
+                self.assertIn(diagnostic, self.cli(2, self.put(xml.replace(old, new, 1))))
+                self.assertFalse(self.receipt.exists())
+        wrong_suite = xml.rsplit('failures="2"', 1)
+        self.assertIn("inconsistent failures count",
+                      self.cli(2, self.put('failures="1"'.join(wrong_suite))))
+
     def test_no_implicit_suite(self):
         xml = '<testsuites><testcase classname="test" name="top"/></testsuites>'
         self.assertIn("group tests in a suite", self.cli(2, self.put(xml)))
