@@ -247,7 +247,7 @@ def main():
     parser.add_argument("reports", nargs="+", type=Path)
     parser.add_argument("--revision", required=True, help="full Git object ID")
     parser.add_argument("--expected", required=True, type=Path, help="JSON identity list")
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
     try:
         result = evaluate(args)
         if args.action == "create":

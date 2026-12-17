@@ -28,10 +28,13 @@ class ReceiptTest(unittest.TestCase):
         return path
 
     def cli(self, code, *reports, action="create", rev=REV, expected=POLICY):
+        return self.raw_cli(code, action, self.receipt, *(reports or [FULL]),
+                            "--revision", rev, "--expected", expected)
+
+    def raw_cli(self, code, *args):
         result = subprocess.run(
-            [sys.executable, ROOT / "test_receipt.py", action, self.receipt,
-             *(reports or [FULL]), "--revision", rev, "--expected", expected],
-            capture_output=True, text=True, timeout=10,
+            [sys.executable, ROOT / "test_receipt.py", *args],
+            cwd=self.tmp, capture_output=True, text=True, timeout=10,
         )
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, code, output)
@@ -46,6 +49,18 @@ class ReceiptTest(unittest.TestCase):
         self.cli(0, action="verify")
         self.assertIn("revision", self.cli(1, action="verify", rev="b" * 40))
         self.cli(2)  # exclusive create
+
+    def test_interleaved_report_options_and_end_of_options(self):
+        first = EXAMPLES / "partial.xml"
+        second = self.put(first.read_text().replace("test_empty", "test_total"), "-shard.xml")
+        interleaved = (first, "--revision", REV, "--expected", POLICY, second)
+        output = self.raw_cli(0, "create", self.receipt, *interleaved)
+        self.assertIn("PASS passed=2", output)
+        self.assertEqual(output, self.raw_cli(0, "verify", self.receipt, *interleaved))
+        self.assertEqual(output, self.raw_cli(0, "verify", self.receipt,
+                         "--revision", REV, "--expected", POLICY, "--", first, second.name))
+        self.assertIn("unrecognized arguments", self.raw_cli(
+            2, "verify", self.receipt, *interleaved, "--not-an-option"))
 
     def test_bytes_and_policy_rechecked(self):
         self.cli(0)

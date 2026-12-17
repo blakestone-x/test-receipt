@@ -41,7 +41,8 @@ check create "$out/skipped.json" examples/skipped.xml --revision "$a"
    triple. All fields must be nonblank strings. Review changes independently;
    generating the list from today's XML defeats the missing-test check.
 2. After the test run, record the full tested commit ID from a trusted source.
-   Supply one or more files, for example:
+   Supply one or more report files. Options may appear between report paths;
+   use `--` before any report paths that start with a hyphen. For example:
    ```sh
    python3 test_receipt.py create run.json first.xml second.xml --revision "$TESTED_SHA" --expected expected.json
    ```
