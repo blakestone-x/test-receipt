@@ -63,6 +63,36 @@ changes its digest. Policy order and JSON formatting do not matter. The policy
 digest is SHA-256 of sorted triples serialized with Python's ASCII-escaped
 compact JSON. Receipts contain counts and digests, not paths, test names or logs.
 
+## Node's built-in JUnit reporter
+
+Tested with Node 24.24.0. Put cases inside one level of named `describe`
+blocks. Top-level tests produce cases without a suite; nested suites aren't
+supported either. For example, save this as `cart.test.cjs`:
+
+```js
+const { describe, test } = require('node:test');
+const assert = require('node:assert/strict');
+describe('cart', () => {
+  test('empty', () => assert.equal([].length, 0));
+  test('total', () => assert.equal(2 + 3, 5));
+});
+```
+
+Node uses the suite name as the classname here. Save the reviewed policy
+`[["cart","cart","empty"],["cart","cart","total"]]` as `cart.json`.
+With `TESTED_SHA` set as above, run in a fresh output directory:
+
+```sh
+out=$(mktemp -d) || exit 2
+runner=0
+node --test --test-reporter=junit cart.test.cjs > "$out/cart.xml" || runner=$?
+python3 test_receipt.py create "$out/run.json" "$out/cart.xml" --revision "$TESTED_SHA" --expected cart.json && test "$runner" -eq 0
+```
+
+Require both commands to succeed. A skipped or TODO case can leave Node's
+exit code at zero but still blocks the receipt. Verify against the original
+XML, not a rerun: timing alone changes the digest.
+
 ## Scope
 
 - Flat `testsuite` or `testsuites` with direct suites only. Every suite must have
@@ -71,7 +101,8 @@ compact JSON. Receipts contain counts and digests, not paths, test names or logs
   50,000 elements per file, depth 5. Policy and receipt each limited to 4 MiB.
 - Testcases support `name`, `classname`, optional `time`, `file`, `line`, and
   at most one of `failure`, `error`, `skipped` as a child. No marker means
-  pass. Text logs and suite properties are ignored. If supplied, suite/root
+  pass. A redundant `failure` attribute is allowed only with a `failure`
+  child and never counts as a second failure. Text logs and suite properties are ignored. If supplied, suite/root
   tests, failures, errors and skipped counters must agree; disabled must be
   zero. Other suite metadata is ignored. Use only producers with these
   conventions; this is not a universal JUnit schema validator.

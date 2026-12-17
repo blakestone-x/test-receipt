@@ -96,7 +96,12 @@ def check_counts(node, counts):
 
 def outcome(case):
     container(case, LOGS | OUTCOMES.keys())
-    require(case.attrib.keys() <= {"name", "classname", "time", "file", "line"},
+    allowed = {"name", "classname", "time", "file", "line"}
+    # Node's JUnit reporter also puts the failure message on the case.
+    # Only allow this metadata if the child already guarantees a failure.
+    if case.find("failure") is not None:
+        allowed.add("failure")
+    require(case.attrib.keys() <= allowed,
             "unsupported testcase attribute")
     require(all(not len(item) for item in case), "nested testcase details")
     marks = [OUTCOMES[item.tag] for item in case if item.tag in OUTCOMES]
@@ -108,6 +113,8 @@ def inspect_report(data, seen):
     root = ET.fromstring(data, parser=ET.XMLParser(target=LimitedTree()))
     require(root.tag in {"testsuite", "testsuites"}, "unsupported JUnit root")
     if root.tag == "testsuites":
+        require(root.find("testcase") is None,
+                "testcase outside a named testsuite; group tests in a suite")
         container(root, {"testsuite"})
         require(len(root), "empty report")
     total = Counter()

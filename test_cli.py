@@ -71,6 +71,29 @@ class ReceiptTest(unittest.TestCase):
         self.assertIn("failures=1 errors=1", self.cli(1, self.put(xml)))
         self.assertNotIn("private log", self.receipt.read_text())
 
+    def test_redundant_failure_message(self):
+        xml = FULL.read_text().replace('failures="0"', 'failures="1"').replace(
+            '/>', ' failure="synthetic"><failure message="synthetic"/></testcase>', 1)
+        path = self.put(xml)
+        for action in ("create", "verify"):
+            self.assertIn("BLOCK passed=1 failures=1", self.cli(1, path, action=action))
+        self.assertNotIn("synthetic", self.receipt.read_text())
+        self.put(xml.replace("synthetic", "edited", 1))
+        self.assertIn("reports_sha256", self.cli(1, path, action="verify"))
+
+    def test_failure_attribute_requires_failure_child(self):
+        for marker in ("", "<skipped/>", "<error/>"):
+            xml = ('<testsuite name="cart"><testcase classname="Checkout" '
+                   'name="test_empty" failure="synthetic">' + marker +
+                   '</testcase></testsuite>')
+            self.assertIn("unsupported testcase attribute", self.cli(2, self.put(xml)))
+            self.assertFalse(self.receipt.exists())
+
+    def test_no_implicit_suite(self):
+        xml = '<testsuites><testcase classname="test" name="top"/></testsuites>'
+        self.assertIn("group tests in a suite", self.cli(2, self.put(xml)))
+        self.assertFalse(self.receipt.exists())
+
     def test_partition_and_order(self):
         first = EXAMPLES / "partial.xml"
         second = self.put("<testsuites>" + first.read_text().replace("empty", "total")
