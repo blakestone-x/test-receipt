@@ -1,0 +1,193 @@
+"""Record and recheck a strict subset of JUnit XML, entirely offline."""
+
+import argparse
+from collections import Counter
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+MAX_BYTES = 4 * 1024 * 1024
+MAX_REPORTS = 32
+MAX_NODES = 50000
+OUTCOMES = {"failure": "failures", "error": "errors", "skipped": "skipped"}
+LOGS = {"system-out", "system-err"}
+TOTALS = ("passed", "failures", "errors", "skipped")
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def read(path, limit=MAX_BYTES):
+    require(path.is_file(), f"not a regular file: {path}")
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    require(len(data) <= limit, f"input exceeds byte budget: {path}")
+    return data
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def unique_object(pairs):
+    require(len(dict(pairs)) == len(pairs), "duplicate JSON key")
+    return dict(pairs)
+
+
+def load_json(path):
+    return json.loads(read(path).decode("utf-8"), object_pairs_hook=unique_object)
+
+
+def identity(row):
+    require(isinstance(row, list) and len(row) == 3, "expected a triple")
+    require(all(isinstance(s, str) and s.strip() for s in row), "blank identity field")
+    for field in row:
+        field.encode("utf-8")
+    return tuple(row)
+
+
+def policy(path):
+    rows = load_json(path)
+    require(isinstance(rows, list) and rows, "expected a nonempty list of triples")
+    expected = {identity(row) for row in rows}
+    require(len(rows) == len(expected), "duplicate expected test")
+    return expected
+
+
+class LimitedTree(ET.TreeBuilder):
+    def __init__(self):
+        super().__init__()
+        self.depth = self.nodes = 0
+
+    def doctype(self, *args):
+        raise ValueError("DOCTYPE not supported")
+
+    def start(self, tag, attrs):
+        self.depth += 1
+        self.nodes += 1
+        require(self.depth <= 5 and self.nodes <= MAX_NODES, "XML structure too large")
+        return super().start(tag, attrs)
+
+    def end(self, tag):
+        self.depth -= 1
+        return super().end(tag)
+
+
+def container(node, allowed):
+    require(not (node.text or "").strip(), f"unexpected text in {node.tag}")
+    for child in node:
+        require(child.tag in allowed, f"unsupported element in {node.tag}")
+        require(not (child.tail or "").strip(), f"unexpected text in {node.tag}")
+
+
+def check_counts(node, counts):
+    for key in ("tests", "failures", "errors", "skipped", "disabled"):
+        if key in node.attrib:
+            raw = node.get(key)
+            actual = sum(counts.values()) if key == "tests" else counts[key]
+            require(re.fullmatch("[0-9]{1,10}", raw) and int(raw) == actual,
+                    f"inconsistent {key} count")
+
+
+def outcome(case):
+    container(case, LOGS | OUTCOMES.keys())
+    require(case.attrib.keys() <= {"name", "classname", "time", "file", "line"},
+            "unsupported testcase attribute")
+    require(all(not len(item) for item in case), "nested testcase details")
+    marks = [OUTCOMES[item.tag] for item in case if item.tag in OUTCOMES]
+    require(len(marks) <= 1, "multiple outcome markers")
+    return marks[0] if marks else "passed"
+
+
+def inspect_report(data, seen):
+    root = ET.fromstring(data, parser=ET.XMLParser(target=LimitedTree()))
+    require(root.tag in {"testsuite", "testsuites"}, "unsupported JUnit root")
+    if root.tag == "testsuites":
+        container(root, {"testsuite"})
+        require(len(root), "empty report")
+    total = Counter()
+    for suite in ([root] if root.tag == "testsuite" else root):
+        container(suite, LOGS | {"properties", "testcase"})
+        counts = Counter()
+        for child in suite:
+            if child.tag == "properties":
+                container(child, {"property"})
+                require(all(not len(prop) for prop in child), "nested property")
+            elif child.tag in LOGS:
+                require(not len(child), "nested log")
+            else:
+                key = identity([suite.get("name"), child.get("classname"), child.get("name")])
+                require(key not in seen, "duplicate test identity")
+                seen.add(key)
+                counts[outcome(child)] += 1
+        require(counts, "empty suite")
+        check_counts(suite, counts)
+        total.update(counts)
+    check_counts(root, total)
+    return total
+
+
+def evaluate(args):
+    require(re.fullmatch(r"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?", args.revision),
+            "revision must be 40 or 64 hexadecimal digits")
+    require(len(args.reports) <= MAX_REPORTS, "too many reports")
+    expected = policy(args.expected)
+    seen, hashes, counts = set(), set(), Counter()
+    remaining = MAX_BYTES
+    for path in args.reports:
+        data = read(path, remaining)
+        remaining -= len(data)
+        digest = sha256(data).hexdigest()
+        require(digest not in hashes, "duplicate report")
+        hashes.add(digest)
+        counts.update(inspect_report(data, seen))
+    return {
+        "schema": "test-receipt/v1",
+        "revision": args.revision.lower(),
+        "reports_sha256": sorted(hashes),
+        "expected_sha256": sha256(canonical(sorted(expected)).encode()).hexdigest(),
+        "counts": {key: counts[key] for key in TOTALS},
+        "missing": len(expected - seen),
+        "unexpected": len(seen - expected),
+        "pass": expected == seen and counts["passed"] == len(expected),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("create", "verify"))
+    parser.add_argument("receipt", type=Path)
+    parser.add_argument("reports", nargs="+", type=Path)
+    parser.add_argument("--revision", required=True, help="full Git object ID")
+    parser.add_argument("--expected", required=True, type=Path, help="JSON identity list")
+    args = parser.parse_args()
+    try:
+        result = evaluate(args)
+        if args.action == "create":
+            with args.receipt.open("x", encoding="utf-8") as out:
+                json.dump(result, out, sort_keys=True, indent=2)
+                out.write("\n")
+        else:
+            saved = load_json(args.receipt)
+            require(isinstance(saved, dict) and saved.keys() == result.keys(),
+                    "invalid receipt fields")
+            changes = [key for key in result if canonical(saved[key]) != canonical(result[key])]
+            if changes:
+                print("MISMATCH: " + ", ".join(changes), file=sys.stderr)
+                return 1
+        print("PASS" if result["pass"] else "BLOCK",
+              *(f"{k}={v}" for k, v in result["counts"].items()),
+              f"missing={result['missing']} unexpected={result['unexpected']}")
+        return 0 if result["pass"] else 1
+    except (OSError, ValueError, ET.ParseError, LookupError, RecursionError) as exc:
+        print(f"INVALID: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

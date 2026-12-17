@@ -1,0 +1,87 @@
+# Test Receipt
+
+A test runner reports **1 passed, 0 failed**. Your checkout suite has two tests.
+The runner is right about the one it ran. Should you accept the build?
+
+Test Receipt checks existing JUnit XML against an independently reviewed list of
+test identities. It records the exact report bytes by SHA-256 and a revision
+you supply. Later, verification recomputes the result from the reports, list
+and current revision. No test execution, Git access, network or dependencies.
+Use Python 3.10+.
+
+## Try it
+
+From the repo root in a POSIX shell, run these individually. The last three
+checks deliberately exit 1. The sample revisions are fictional.
+
+```sh
+out=$(mktemp -d)
+a=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+b=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+check() { python3 test_receipt.py "$@" --expected examples/expected.json; }
+
+check create "$out/full.json" examples/full.xml --revision "$a"
+check verify "$out/full.json" examples/full.xml --revision "$a"
+# PASS passed=2 failures=0 errors=0 skipped=0 missing=0 unexpected=0
+
+check verify "$out/full.json" examples/full.xml --revision "$b"
+# MISMATCH: revision
+
+check create "$out/partial.json" examples/partial.xml --revision "$a"
+# BLOCK passed=1 failures=0 errors=0 skipped=0 missing=1 unexpected=0
+
+check create "$out/skipped.json" examples/skipped.xml --revision "$a"
+# BLOCK passed=1 failures=0 errors=0 skipped=1 missing=0 unexpected=0
+```
+
+## Use with your own reports
+
+1. Commit a policy like [examples/expected.json](examples/expected.json). Each
+   entry is an exact, case-sensitive `[suite name, classname, testcase name]`
+   triple. All fields must be nonblank strings. Review changes independently;
+   generating the list from today's XML defeats the missing-test check.
+2. After the test run, record the full tested commit ID from a trusted source.
+   Supply one or more files, for example:
+   ```sh
+   python3 test_receipt.py create run.json first.xml second.xml --revision "$TESTED_SHA" --expected expected.json
+   ```
+3. Preserve the receipt separately from the reports. At review time supply the
+   current **target** revision, not the ID copied out of the receipt. Resolve
+   tags to full commit IDs before calling.
+   ```sh
+   python3 test_receipt.py verify run.json first.xml second.xml --revision "$TARGET_SHA" --expected expected.json
+   ```
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Every expected identity passed exactly once. On verify, all receipt fields also matched. |
+| 1 | Valid reports but blocked results, or a receipt value changed. Create still writes blocked receipts; verifying one never passes. |
+| 2 | Usage, input, unsupported format, wrong receipt field set or I/O error. Create never overwrites a file. |
+
+Report order and filenames do not matter; even a whitespace edit inside a file
+changes its digest. Policy order and JSON formatting do not matter. The policy
+digest is SHA-256 of sorted triples serialized with Python's ASCII-escaped
+compact JSON. Receipts contain counts and digests, not paths, test names or logs.
+
+## Scope
+
+- Flat `testsuite` or `testsuites` with direct suites only. Every suite must have
+  cases. No namespaces, DOCTYPE, duplicate report digests or repeated identities
+  (including retries across shards). Maximum 32 reports, 4 MiB combined,
+  50,000 elements per file, depth 5. Policy and receipt each limited to 4 MiB.
+- Testcases support `name`, `classname`, optional `time`, `file`, `line`, and
+  at most one of `failure`, `error`, `skipped` as a child. No marker means
+  pass. Text logs and suite properties are ignored. If supplied, suite/root
+  tests, failures, errors and skipped counters must agree; disabled must be
+  zero. Other suite metadata is ignored. Use only producers with these
+  conventions; this is not a universal JUnit schema validator.
+- Revision is a **declaration**, checked for 40 or 64 hex characters and
+  compared case-insensitively. An old receipt for a moved tag will mismatch;
+  old XML relabeled at creation will not. This cannot prove what ran, detect
+  a dirty checkout, measure code coverage or authenticate a receipt. Protect
+  the original receipt and policy from replacement. Use patched Python and
+  trusted local files; size limits are not a sandbox.
+
+Run the CLI regression suite with `python3 -m unittest -v`.
+
+[MIT](LICENSE)

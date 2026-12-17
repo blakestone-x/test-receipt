@@ -1,0 +1,119 @@
+"""End-to-end checks against the public CLI; no project checkout required."""
+
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent
+EXAMPLES = ROOT / "examples"
+FULL = EXAMPLES / "full.xml"
+POLICY = EXAMPLES / "expected.json"
+REV = "a" * 40
+
+
+class ReceiptTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name)
+        self.receipt = self.tmp / "receipt.json"
+
+    def put(self, content, name="report.xml"):
+        path = self.tmp / name
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def cli(self, code, *reports, action="create", rev=REV, expected=POLICY):
+        result = subprocess.run(
+            [sys.executable, ROOT / "test_receipt.py", action, self.receipt,
+             *(reports or [FULL]), "--revision", rev, "--expected", expected],
+            capture_output=True, text=True, timeout=10,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, code, output)
+        self.assertNotIn("Traceback", output)
+        return output
+
+    def test_round_trip(self):
+        self.assertIn("PASS", self.cli(0))
+        record = json.loads(self.receipt.read_text())
+        self.assertEqual(record["reports_sha256"], [hashlib.sha256(FULL.read_bytes()).hexdigest()])
+        self.assertEqual(record["revision"], REV)
+        self.cli(0, action="verify")
+        self.assertIn("revision", self.cli(1, action="verify", rev="b" * 40))
+        self.cli(2)  # exclusive create
+
+    def test_bytes_and_policy_rechecked(self):
+        self.cli(0)
+        changed = self.put(FULL.read_text() + "\n")
+        self.assertIn("reports_sha256", self.cli(1, changed, action="verify"))
+        rows = json.loads(POLICY.read_text())
+        alt = self.put(json.dumps(rows[::-1]), "other.json")
+        self.cli(0, action="verify", expected=alt)
+        alt.write_text(json.dumps(rows[:1]))
+        self.assertIn("expected_sha256", self.cli(1, action="verify", expected=alt))
+
+    def test_blocked_receipts_stay_blocked(self):
+        for file, label in [("partial", "missing=1"), ("skipped", "skipped=1")]:
+            path = EXAMPLES / (file + ".xml")
+            self.assertIn(label, self.cli(1, path))
+            self.assertIn(label, self.cli(1, path, action="verify"))
+            self.receipt.unlink()
+
+    def test_counts_and_distinct_outcomes(self):
+        xml = FULL.read_text().replace('failures="0" errors="0"', 'failures="1" errors="1"')
+        xml = xml.replace('/>', '><failure>private log</failure></testcase>', 1)
+        xml = xml.replace('/>', '><error/></testcase>')
+        self.assertIn("failures=1 errors=1", self.cli(1, self.put(xml)))
+        self.assertNotIn("private log", self.receipt.read_text())
+
+    def test_partition_and_order(self):
+        first = EXAMPLES / "partial.xml"
+        second = self.put("<testsuites>" + first.read_text().replace("empty", "total")
+                          + "</testsuites>")
+        self.cli(0, first, second, rev="d" * 64)
+        self.cli(0, second, first, action="verify", rev="d" * 64)
+        self.cli(1, first, action="verify", rev="d" * 64)
+
+    def test_identity_not_count(self):
+        path = self.put(FULL.read_text().replace("test_total", "test_other"))
+        self.assertIn("missing=1 unexpected=1", self.cli(1, path))
+
+    def test_bad_reports(self):
+        xml = FULL.read_text()
+        for bad in ["", "<testsuites/>", "<testsuite/>", "<testsuite>",
+                    "<!DOCTYPE testsuite>" + xml,
+                    xml.replace('tests="2"', 'tests="3"'),
+                    xml.replace("test_total", "test_empty"),
+                    xml.replace("classname", "status"),
+                    xml.replace("/>", "><skipped/><failure/></testcase>"),
+                    xml.replace("/>", "><other/></testcase>")]:
+            with self.subTest(prefix=bad[:50]):
+                self.cli(2, self.put(bad))
+                self.assertFalse(self.receipt.exists())
+        self.cli(2, FULL, FULL)
+        self.cli(2, FULL, EXAMPLES / "partial.xml")
+        self.cli(2, self.tmp / "absent.xml")
+        self.cli(2, self.put(" " * (4 * 1024 * 1024) + xml))
+
+    def test_bad_policy_and_revision(self):
+        for data in ["[]", "{}", "[1]", '[["a","b","c"],["a","b","c"]]']:
+            self.cli(2, expected=self.put(data))
+        self.cli(2, rev="main")
+        self.cli(2, rev="deadbee")
+
+    def test_tampered_pass_flag(self):
+        self.cli(0)
+        original = self.receipt.read_text()
+        self.receipt.write_text(original.replace("true", "1"))
+        self.assertIn("pass", self.cli(1, action="verify"))
+        self.receipt.write_text("{}")
+        self.cli(2, action="verify")
+
+
+if __name__ == "__main__":
+    unittest.main()
