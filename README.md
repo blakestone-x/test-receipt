@@ -97,7 +97,11 @@ XML, not a rerun: timing alone changes the digest.
 
 - Flat `testsuite` or `testsuites` with direct suites only. Every suite must have
   cases. No namespaces, DOCTYPE, duplicate report digests or repeated identities
-  (including retries across shards). Maximum 32 reports, 4 MiB combined,
+  (including retries across shards). Duplicate identities show both locations
+  using 1-based report, suite and testcase positions. Pytest may emit two XML
+  cases for one test when both the test body and teardown fail; this remains
+  invalid here. Review both outcomes directly in the pytest log rather than
+  deleting one record to make the report pass. Maximum 32 reports, 4 MiB combined,
   50,000 elements per file, depth 5. Policy and receipt each limited to 4 MiB.
 - Testcases support `name`, `classname`, optional `time`, `file`, `line`, and
   at most one of `failure`, `error`, `skipped` as a child. No marker means

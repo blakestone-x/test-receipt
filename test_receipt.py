@@ -122,7 +122,11 @@ def outcome(case):
     return marks[0] if marks else "passed"
 
 
-def inspect_report(data, seen):
+def position(report, suite, case):
+    return f"report {report}, suite {suite}, testcase {case}"
+
+
+def inspect_report(data, seen, report_number):
     root = ET.fromstring(data, parser=ET.XMLParser(target=LimitedTree()))
     require(root.tag in {"testsuite", "testsuites"}, "unsupported JUnit root")
     if root.tag == "testsuites":
@@ -131,9 +135,11 @@ def inspect_report(data, seen):
         container(root, {"testsuite"})
         require(len(root), "empty report")
     total = Counter()
-    for suite in ([root] if root.tag == "testsuite" else root):
+    suites = [root] if root.tag == "testsuite" else root
+    for suite_number, suite in enumerate(suites, 1):
         container(suite, LOGS | {"properties", "testcase"})
         counts = Counter()
+        case_number = 0
         for child in suite:
             if child.tag == "properties":
                 container(child, {"property"})
@@ -142,9 +148,31 @@ def inspect_report(data, seen):
                 require(not len(child), "nested log")
             else:
                 key = identity([suite.get("name"), child.get("classname"), child.get("name")])
-                require(key not in seen, "duplicate test identity")
-                seen.add(key)
-                counts[outcome(child)] += 1
+                case_number += 1
+                result = outcome(child)
+                location = report_number, suite_number, case_number
+                previous = seen.get(key)
+                if previous is not None:
+                    first, earlier_result = previous
+                    message = (
+                        f"duplicate test identity ({position(*location)}; "
+                        f"first seen at {position(*first)})"
+                    )
+                    error = child.find("error")
+                    if (
+                        first[:2] == location[:2]
+                        and earlier_result == "failures"
+                        and error is not None
+                        and error.get("message", "").startswith("failed on teardown with ")
+                    ):
+                        message += (
+                            "; looks like pytest split a test failure and teardown error. "
+                            "Check both outcomes in the producer log; this report shape "
+                            "cannot produce a receipt"
+                        )
+                    raise ValueError(message)
+                seen[key] = location, result
+                counts[result] += 1
         require(counts, "empty suite")
         check_counts(suite, counts)
         total.update(counts)
@@ -157,24 +185,25 @@ def evaluate(args):
             "revision must be 40 or 64 hexadecimal digits")
     require(len(args.reports) <= MAX_REPORTS, "too many reports")
     expected = policy(args.expected)
-    seen, hashes, counts = set(), set(), Counter()
+    seen, hashes, counts = {}, set(), Counter()
     remaining = MAX_BYTES
-    for path in args.reports:
+    for report_number, path in enumerate(args.reports, 1):
         data = read(path, remaining)
         remaining -= len(data)
         digest = sha256(data).hexdigest()
         require(digest not in hashes, "duplicate report")
         hashes.add(digest)
-        counts.update(inspect_report(data, seen))
+        counts.update(inspect_report(data, seen, report_number))
+    identities = seen.keys()
     return {
         "schema": "test-receipt/v1",
         "revision": args.revision.lower(),
         "reports_sha256": sorted(hashes),
         "expected_sha256": sha256(canonical(sorted(expected)).encode()).hexdigest(),
         "counts": {key: counts[key] for key in TOTALS},
-        "missing": len(expected - seen),
-        "unexpected": len(seen - expected),
-        "pass": expected == seen and counts["passed"] == len(expected),
+        "missing": len(expected - identities),
+        "unexpected": len(identities - expected),
+        "pass": expected == identities and counts["passed"] == len(expected),
     }
 
 

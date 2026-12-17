@@ -139,6 +139,31 @@ class ReceiptTest(unittest.TestCase):
         path = self.put(FULL.read_text().replace("test_total", "test_other"))
         self.assertIn("missing=1 unexpected=1", self.cli(1, path))
 
+    def test_duplicate_identity_points_to_both_xml_records(self):
+        xml = ('<testsuite name="cart"><properties/><system-out/>'
+               '<testcase classname="Checkout" name="test_empty"/>'
+               '</testsuite>')
+        output = self.cli(2, EXAMPLES / "partial.xml", self.put(xml))
+        self.assertIn("report 2, suite 1, testcase 1", output)
+        self.assertIn("first seen at report 1, suite 1, testcase 1", output)
+        self.assertNotIn("pytest", output)
+        self.assertFalse(self.receipt.exists())
+
+    def test_pytest_split_failure_is_diagnosed_but_still_invalid(self):
+        xml = ('<testsuites><testsuite name="pytest" errors="1" failures="1" tests="2">'
+               '<testcase classname="test_cart" name="test_total"><failure/></testcase>'
+               '<testcase classname="test_cart" name="test_total">'
+               '<error message="failed on teardown with synthetic error"/></testcase>'
+               '</testsuite></testsuites>')
+        output = self.cli(2, self.put(xml))
+        self.assertIn("report 1, suite 1, testcase 2", output)
+        self.assertIn("first seen at report 1, suite 1, testcase 1", output)
+        self.assertIn("looks like pytest split", output)
+        self.assertNotIn("synthetic error", output)
+        self.assertFalse(self.receipt.exists())
+        ordinary = xml.replace("failed on teardown with synthetic error", "unrelated error")
+        self.assertNotIn("pytest", self.cli(2, self.put(ordinary)))
+
     def test_bad_reports(self):
         xml = FULL.read_text()
         for bad in ["", "<testsuites/>", "<testsuite/>", "<testsuite>",
