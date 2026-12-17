@@ -115,7 +115,11 @@ XML, not a rerun: timing alone changes the digest.
   properties are ignored. A testcase may also have one `properties` element containing only
   empty `property` elements with `name` and `value` attributes, as emitted by
   pytest's `record_property` in xunit1. This metadata does not affect identity
-  or outcome and is covered by the report digest. If supplied, suite/root
+  or outcome and is covered by the report digest. Pytest may also record a
+  collection failure before it knows any testcase identity. An explicit empty
+  classname with an error marked `collection failure` counts toward errors and
+  blocks the gate, but does not satisfy any reviewed testcase identity. Other
+  missing or blank classnames remain invalid. If supplied, suite/root
   tests, failures, errors and skipped counters must agree; disabled must be
   zero. Other suite metadata is ignored. Use only producers with these
   conventions; this is not a universal JUnit schema validator.

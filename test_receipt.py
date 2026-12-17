@@ -43,9 +43,10 @@ def load_json(path):
     return json.loads(read(path).decode("utf-8"), object_pairs_hook=unique_object)
 
 
-def identity(row):
+def identity(row, *, collection_error=False):
     require(isinstance(row, list) and len(row) == 3, "expected a triple")
-    require(all(isinstance(s, str) and s.strip() for s in row), "blank identity field")
+    fields = (row[0], row[2]) if collection_error and row[1] == "" else row
+    require(all(isinstance(s, str) and s.strip() for s in fields), "blank identity field")
     for field in row:
         field.encode("utf-8")
     return tuple(row)
@@ -167,9 +168,17 @@ def inspect_report(data, seen, report_number):
             elif child.tag in LOGS:
                 require(not len(child), "nested log")
             else:
-                key = identity([suite.get("name"), child.get("classname"), child.get("name")])
                 case_number += 1
                 result, todo_failure = outcome(child)
+                # pytest records a failed collection before it has a
+                # testcase identity. Keep the blank classname only for this
+                # explicit error shape, never for a reviewed testcase.
+                collection_error = (
+                    result == "errors"
+                    and child.find("error").attrib == {"message": "collection failure"}
+                )
+                key = identity([suite.get("name"), child.get("classname"), child.get("name")],
+                               collection_error=collection_error)
                 location = report_number, suite_number, case_number
                 previous = seen.get(key)
                 if previous is not None:
@@ -216,7 +225,7 @@ def evaluate(args):
         require(digest not in hashes, "duplicate report")
         hashes.add(digest)
         counts.update(inspect_report(data, seen, report_number))
-    identities = seen.keys()
+    identities = {key for key in seen if key[1] != ""}
     return {
         "schema": "test-receipt/v1",
         "revision": args.revision.lower(),
@@ -225,7 +234,9 @@ def evaluate(args):
         "counts": {key: counts[key] for key in TOTALS},
         "missing": len(expected - identities),
         "unexpected": len(identities - expected),
-        "pass": expected == identities and counts["passed"] == len(expected),
+        "pass": expected == identities
+        and counts["passed"] == len(expected)
+        and not any(counts[key] for key in ("failures", "errors", "skipped")),
     }
 
 

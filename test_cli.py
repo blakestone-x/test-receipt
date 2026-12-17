@@ -183,6 +183,53 @@ class ReceiptTest(unittest.TestCase):
         self.assertIn("inconsistent failures count",
                       self.cli(2, self.put('failures="1"'.join(wrong_suite))))
 
+    def test_pytest_collection_failure_never_satisfies_coverage_or_passes(self):
+        xml = ('<testsuites><testsuite name="pytest" tests="2" errors="1">'
+               '<testcase classname="" name="test_broken" time="0.0">'
+               '<error message="collection failure">synthetic import error</error></testcase>'
+               '<testcase classname="test_good" name="test_same"/>'
+               '</testsuite></testsuites>')
+        expected = self.put('[["pytest","test_good","test_same"]]', "expected.json")
+        path = self.put(xml)
+        for action in ("create", "verify"):
+            self.assertIn(
+                "BLOCK passed=1 failures=0 errors=1 skipped=0 missing=0 unexpected=0",
+                self.cli(1, path, action=action, expected=expected),
+            )
+        self.assertNotIn("synthetic import error", self.receipt.read_text())
+        self.receipt.unlink()
+        expected.write_text('[["pytest","test_broken","test_same"]]', encoding="utf-8")
+        only_collection = xml.replace('tests="2"', 'tests="1"').replace(
+            '<testcase classname="test_good" name="test_same"/>', '')
+        self.assertIn("errors=1 skipped=0 missing=1 unexpected=0",
+                      self.cli(1, self.put(only_collection), expected=expected))
+
+    def test_collection_error_does_not_relax_duplicates_or_counts(self):
+        case = ('<testcase classname="" name="test_broken">'
+                '<error message="collection failure"/></testcase>')
+        duplicate = '<testsuite name="pytest" errors="2">' + case * 2 + '</testsuite>'
+        self.assertIn("duplicate test identity", self.cli(2, self.put(duplicate)))
+        bad_count = '<testsuite name="pytest" errors="0">' + case + '</testsuite>'
+        self.assertIn("inconsistent errors count", self.cli(2, self.put(bad_count)))
+        blank_policy = self.put('[["pytest","","test_broken"]]', "expected.json")
+        self.assertIn("blank identity field", self.cli(2, expected=blank_policy))
+        self.assertFalse(self.receipt.exists())
+
+    def test_arbitrary_missing_or_blank_classname_remains_invalid(self):
+        template = ('<testsuite name="pytest"><testcase CLASS name="test_broken">'
+                    'MARKER</testcase></testsuite>')
+        for attribute, marker in (
+            ("", '<error message="collection failure"/>'),
+            ('classname=" "', '<error message="collection failure"/>'),
+            ('classname=""', '<error message="unrelated"/>'),
+            ('classname=""', '<failure message="collection failure"/>'),
+            ('classname=""', ''),
+        ):
+            with self.subTest(attribute=attribute, marker=marker):
+                xml = template.replace("CLASS", attribute).replace("MARKER", marker)
+                self.assertIn("blank identity field", self.cli(2, self.put(xml)))
+                self.assertFalse(self.receipt.exists())
+
     def test_no_implicit_suite(self):
         xml = '<testsuites><testcase classname="test" name="top"/></testsuites>'
         self.assertIn("group tests in a suite", self.cli(2, self.put(xml)))
