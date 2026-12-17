@@ -240,6 +240,23 @@ def evaluate(args):
     }
 
 
+def write_receipt(path, result):
+    # Serializing first avoids creating the destination if the data cannot
+    # be serialized. Exclusive create still works without rename/link support.
+    content = json.dumps(result, sort_keys=True, indent=2) + "\n"
+    out = path.open("x", encoding="utf-8")
+    try:
+        with out:
+            out.write(content)
+    except OSError as exc:
+        # Don't remove the name: a complete file might already be visible,
+        # or another process might now own that name.
+        raise OSError(
+            f"receipt write did not complete: {exc}; {path} may be incomplete. "
+            "Check it with verify, or retry create with a new filename."
+        ) from exc
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("create", "verify"))
@@ -251,9 +268,7 @@ def main():
     try:
         result = evaluate(args)
         if args.action == "create":
-            with args.receipt.open("x", encoding="utf-8") as out:
-                json.dump(result, out, sort_keys=True, indent=2)
-                out.write("\n")
+            write_receipt(args.receipt, result)
         else:
             saved = load_json(args.receipt)
             require(isinstance(saved, dict) and saved.keys() == result.keys(),

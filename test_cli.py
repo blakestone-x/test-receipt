@@ -1,12 +1,17 @@
 """End-to-end checks against the public CLI; no project checkout required."""
 
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import test_receipt
 
 ROOT = Path(__file__).resolve().parent
 EXAMPLES = ROOT / "examples"
@@ -40,6 +45,74 @@ class ReceiptTest(unittest.TestCase):
         self.assertEqual(result.returncode, code, output)
         self.assertNotIn("Traceback", output)
         return output
+
+    def create_with_fault(self):
+        argv = [str(ROOT / "test_receipt.py"), "create", str(self.receipt), str(FULL),
+                "--revision", REV, "--expected", str(POLICY)]
+        out, err = io.StringIO(), io.StringIO()
+        with patch("sys.argv", argv), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(test_receipt.main(), 2)
+        self.assertEqual(out.getvalue(), "")
+        return err.getvalue()
+
+    def test_serialization_failure_does_not_reserve_output(self):
+        dumps = json.dumps
+
+        def fail_receipt(obj, **kwargs):
+            if isinstance(obj, dict) and obj.get("schema") == "test-receipt/v1":
+                raise ValueError("synthetic serialization failure")
+            return dumps(obj, **kwargs)
+
+        with patch("test_receipt.json.dumps", side_effect=fail_receipt):
+            self.assertIn("serialization failure", self.create_with_fault())
+        self.assertFalse(self.receipt.exists())
+        self.cli(0)
+
+    def test_write_or_close_failure_leaves_path_alone_and_explains_retry(self):
+        open_path = Path.open
+        for fail_on in ("write", "close"):
+            with self.subTest(fail_on=fail_on):
+                self.receipt = self.tmp / f"{fail_on}.json"
+
+                class FailedOutput:
+                    def __init__(inner, stream):
+                        inner.stream = stream
+
+                    def __enter__(inner):
+                        return inner
+
+                    def write(inner, text):
+                        if fail_on == "write":
+                            inner.stream.write(text[:1])
+                            raise OSError("synthetic write failure")
+                        return inner.stream.write(text)
+
+                    def __exit__(inner, *args):
+                        inner.stream.close()
+                        if fail_on == "close":
+                            raise OSError("synthetic close failure")
+
+                def open_file(path, mode="r", **kwargs):
+                    stream = open_path(path, mode, **kwargs)
+                    if path == self.receipt and mode == "x":
+                        return FailedOutput(stream)
+                    return stream
+
+                with patch.object(Path, "open", open_file):
+                    message = self.create_with_fault()
+                self.assertIn("may be incomplete", message)
+                self.assertIn("retry create with a new filename", message)
+                before = self.receipt.read_bytes()
+                self.cli(2)
+                self.assertEqual(self.receipt.read_bytes(), before)
+                if fail_on == "write":
+                    self.assertEqual(before, b"{")
+                    self.cli(2, action="verify")
+                else:
+                    self.cli(0, action="verify")
+                self.receipt = self.tmp / f"retry-{fail_on}.json"
+                self.cli(0)
+                self.cli(0, action="verify")
 
     def test_round_trip(self):
         self.assertIn("PASS", self.cli(0))

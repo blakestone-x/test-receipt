@@ -94,6 +94,12 @@ Require both commands to succeed. A skipped or TODO case can leave Node's
 exit code at zero but still blocks the receipt. Verify against the original
 XML, not a rerun: timing alone changes the digest.
 
+Create serializes the receipt before opening the destination, then creates
+the file exclusively. It does not need hard-link support. A disk error or
+interruption during the write can still leave an incomplete file. Verify a
+suspect receipt against its reports and policy, or retry with a new filename.
+Create never overwrites or removes that file for you.
+
 ## Scope
 
 - Flat `testsuite` or `testsuites` with direct suites only. Every suite must have
