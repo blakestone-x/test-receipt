@@ -102,7 +102,11 @@ XML, not a rerun: timing alone changes the digest.
 - Testcases support `name`, `classname`, optional `time`, `file`, `line`, and
   at most one of `failure`, `error`, `skipped` as a child. No marker means
   pass. A redundant `failure` attribute is allowed only with a `failure`
-  child and never counts as a second failure. Text logs and suite properties are ignored. If supplied, suite/root
+  child and never counts as a second failure. Text logs and suite properties are
+  ignored. A testcase may also have one `properties` element containing only
+  empty `property` elements with `name` and `value` attributes, as emitted by
+  pytest's `record_property` in xunit1. This metadata does not affect identity
+  or outcome and is covered by the report digest. If supplied, suite/root
   tests, failures, errors and skipped counters must agree; disabled must be
   zero. Other suite metadata is ignored. Use only producers with these
   conventions; this is not a universal JUnit schema validator.

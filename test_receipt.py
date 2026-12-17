@@ -95,7 +95,7 @@ def check_counts(node, counts):
 
 
 def outcome(case):
-    container(case, LOGS | OUTCOMES.keys())
+    container(case, LOGS | OUTCOMES.keys() | {"properties"})
     allowed = {"name", "classname", "time", "file", "line"}
     # Node's JUnit reporter also puts the failure message on the case.
     # Only allow this metadata if the child already guarantees a failure.
@@ -103,7 +103,20 @@ def outcome(case):
         allowed.add("failure")
     require(case.attrib.keys() <= allowed,
             "unsupported testcase attribute")
-    require(all(not len(item) for item in case), "nested testcase details")
+    properties = case.findall("properties")
+    require(len(properties) <= 1, "multiple testcase properties containers")
+    for item in case:
+        if item.tag == "properties":
+            # pytest record_property emits inert name/value pairs here.
+            container(item, {"property"})
+            require(not item.attrib and all(
+                not len(prop)
+                and not (prop.text or "").strip()
+                and prop.attrib.keys() == {"name", "value"}
+                for prop in item
+            ), "unsupported testcase property")
+        else:
+            require(not len(item), "nested testcase details")
     marks = [OUTCOMES[item.tag] for item in case if item.tag in OUTCOMES]
     require(len(marks) <= 1, "multiple outcome markers")
     return marks[0] if marks else "passed"

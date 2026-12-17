@@ -89,6 +89,39 @@ class ReceiptTest(unittest.TestCase):
             self.assertIn("unsupported testcase attribute", self.cli(2, self.put(xml)))
             self.assertFalse(self.receipt.exists())
 
+    def test_pytest_case_properties_with_same_name_in_two_modules(self):
+        expected = self.put(
+            '[["pytest","test_orders","test_total"],'
+            '["pytest","test_returns","test_total"]]', "expected.json")
+        # Minimized pytest xunit1 output for tests in separate modules.
+        xml = ('<testsuites><testsuite name="pytest" tests="2" failures="1">'
+               '<testcase classname="test_orders" name="test_total" file="test_orders.py" line="0">'
+               '<properties><property name="scenario" value="empty-cart"/></properties>'
+               '<failure message="assert 0 == 1"/></testcase>'
+               '<testcase classname="test_returns" name="test_total"/>'
+               '</testsuite></testsuites>')
+        path = self.put(xml)
+        for action in ("create", "verify"):
+            out = self.cli(1, path, action=action, expected=expected)
+            self.assertIn("BLOCK passed=1 failures=1 errors=0 skipped=0 missing=0 unexpected=0", out)
+        self.assertNotIn("empty-cart", self.receipt.read_text())
+        self.put(xml.replace("empty-cart", "full-cart"))
+        self.assertIn("reports_sha256", self.cli(1, path, action="verify", expected=expected))
+        self.receipt.unlink()
+        self.put(xml.replace('failures="1"', 'failures="0"')
+                 .replace('<failure message="assert 0 == 1"/>', ''))
+        self.assertIn("PASS passed=2", self.cli(0, path, expected=expected))
+
+    def test_reject_malformed_testcase_properties(self):
+        for metadata in ('<properties><failure/></properties>',
+                         '<properties><property name="x"/></properties>',
+                         '<properties><property name="x" value="y"><error/></property></properties>',
+                         '<properties/><properties/>'):
+            with self.subTest(metadata=metadata):
+                xml = FULL.read_text().replace('/>', '>' + metadata + '</testcase>', 1)
+                self.cli(2, self.put(xml))
+                self.assertFalse(self.receipt.exists())
+
     def test_no_implicit_suite(self):
         xml = '<testsuites><testcase classname="test" name="top"/></testsuites>'
         self.assertIn("group tests in a suite", self.cli(2, self.put(xml)))
