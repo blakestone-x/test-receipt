@@ -77,6 +77,23 @@ parameterized test names could be sensitive; console output can be captured
 in CI logs. Failed and skipped tests that match the expected list are still
 blocked, but are not reported as missing.
 
+## Exercise the release check with pytest
+
+If you already have pytest installed, run the fictional end-to-end example:
+
+```sh
+python3 examples/pytest_release_check.py
+```
+
+It uses an independently written expected list and captures the real runner
+exit for three fresh runs. A complete match passes. A deselected test blocks
+although pytest exits 0. A collection failure records the error but supplies
+neither expected identity. Both blocked receipts still verify as blocked.
+
+The example uses temporary files, prints counts rather than test identities,
+and makes no network calls. It was checked with pytest 9.2.0. Test Receipt
+itself does not require pytest.
+
 ## Node's built-in JUnit reporter
 
 Tested with Node 24.24.0. Put cases inside one level of named `describe`
