@@ -114,6 +114,56 @@ class ReceiptTest(unittest.TestCase):
                 self.cli(0)
                 self.cli(0, action="verify")
 
+    def test_opt_in_identity_details_are_exact_sorted_and_never_saved(self):
+        report = self.put("""<testsuites><testsuite name="pytest" tests="2">
+            <testcase classname="test_cards" name="test_z"/>
+            <testcase classname="test_cards" name="test_a[&quot;one&quot;]"/>
+            </testsuite></testsuites>""")
+        expected = self.put(json.dumps([
+            ["pytest", "test_cards", "test_z_missing"],
+            ["pytest", "test_cards", "test_a_missing"],
+        ]), "policy.json")
+        args = (report, "--revision", REV, "--expected", expected)
+        plain = self.raw_cli(1, "create", self.receipt, *args)
+        self.assertNotIn("test_cards", plain)
+        details = self.tmp / "details.json"
+        with_details = self.raw_cli(1, "create", details, *args, "--show-identities")
+        self.assertEqual(with_details.splitlines(), plain.splitlines() + [
+            'MISSING ["pytest", "test_cards", "test_a_missing"]',
+            'MISSING ["pytest", "test_cards", "test_z_missing"]',
+            'UNEXPECTED ' + json.dumps(["pytest", "test_cards", 'test_a["one"]']),
+            'UNEXPECTED ["pytest", "test_cards", "test_z"]',
+        ])
+        self.assertEqual(self.receipt.read_bytes(), details.read_bytes())
+        self.assertNotIn(b"test_cards", details.read_bytes())
+        self.assertEqual(self.raw_cli(1, "verify", details, *args, "--show-identities"),
+                         with_details)
+        mismatch = self.raw_cli(1, "verify", details, report, "--revision", "b" * 40,
+                                "--expected", expected, "--show-identities")
+        self.assertEqual(mismatch, "MISMATCH: revision\n")
+
+    def test_identity_details_do_not_print_for_invalid_or_duplicate_input(self):
+        xml = FULL.read_text()
+        for invalid in ("<testsuite", xml.replace("test_total", "test_empty")):
+            report = self.put(invalid)
+            output = self.raw_cli(2, "create", self.receipt, report, "--revision", REV,
+                                  "--expected", POLICY, "--show-identities")
+            self.assertIn("INVALID:", output)
+            self.assertNotIn("MISSING ", output)
+            self.assertNotIn("UNEXPECTED ", output)
+            self.assertFalse(self.receipt.exists())
+
+    def test_identity_details_do_not_count_collection_errors_as_test_cases(self):
+        report = self.put("""<testsuites><testsuite name="pytest" tests="1" errors="1">
+            <testcase classname="" name="test_module">
+              <error message="collection failure"/>
+            </testcase></testsuite></testsuites>""")
+        expected = self.put('[["pytest","test_module","test_one"]]', "policy.json")
+        text = self.raw_cli(1, "create", self.receipt, report, "--revision", REV,
+                            "--expected", expected, "--show-identities")
+        self.assertIn('MISSING ["pytest", "test_module", "test_one"]', text)
+        self.assertNotIn("UNEXPECTED ", text)
+
     def test_round_trip(self):
         self.assertIn("PASS", self.cli(0))
         record = json.loads(self.receipt.read_text())

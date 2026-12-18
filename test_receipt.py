@@ -229,15 +229,16 @@ def evaluate(args):
         hashes.add(digest)
         counts.update(inspect_report(data, seen, report_number))
     identities = {key for key in seen if key[1] != ""}
+    missing, unexpected = expected - identities, identities - expected
     result = {
         "schema": "test-receipt/v1",
         "revision": args.revision.lower(),
         "reports_sha256": sorted(hashes),
         "expected_sha256": sha256(canonical(sorted(expected)).encode()).hexdigest(),
         "counts": {key: counts[key] for key in TOTALS},
-        "missing": len(expected - identities),
-        "unexpected": len(identities - expected),
-        "pass": expected == identities
+        "missing": len(missing),
+        "unexpected": len(unexpected),
+        "pass": not (missing or unexpected)
         and counts["passed"] == len(expected)
         and not any(counts[key] for key in ("failures", "errors", "skipped")),
     }
@@ -245,7 +246,7 @@ def evaluate(args):
         result["schema"] = "test-receipt/v2"
         result["runner_exit"] = args.runner_exit
         result["pass"] = result["pass"] and args.runner_exit == 0
-    return result
+    return result, missing, unexpected
 
 
 def write_receipt(path, result):
@@ -274,9 +275,11 @@ def main():
     parser.add_argument("--expected", required=True, type=Path, help="JSON identity list")
     parser.add_argument("--runner-exit", type=int,
                         help="externally captured runner exit code (zero is required to pass)")
+    parser.add_argument("--show-identities", action="store_true",
+                        help="print exact missing and unexpected identities (may contain private names)")
     args = parser.parse_intermixed_args()
     try:
-        result = evaluate(args)
+        result, missing, unexpected = evaluate(args)
         if args.action == "create":
             write_receipt(args.receipt, result)
         else:
@@ -298,6 +301,10 @@ def main():
               *(f"{k}={v}" for k, v in result["counts"].items()),
               f"missing={result['missing']} unexpected={result['unexpected']}",
               *runner_summary)
+        if args.show_identities:
+            for label, identities in (("MISSING", missing), ("UNEXPECTED", unexpected)):
+                for identity in sorted(identities):
+                    print(label, json.dumps(identity))
         return 0 if result["pass"] else 1
     except (OSError, ValueError, ET.ParseError, LookupError, RecursionError) as exc:
         print(f"INVALID: {exc}", file=sys.stderr)

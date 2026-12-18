@@ -64,6 +64,19 @@ changes its digest. Policy order and JSON formatting do not matter. The policy
 digest is SHA-256 of sorted triples serialized with Python's ASCII-escaped
 compact JSON. Receipts contain counts and digests, not paths, test names or logs.
 
+## Find which identities changed
+
+When a receipt blocks because a test was missing or unexpected, add
+`--show-identities` to the same command. This appends one sorted JSON triple
+per missing or unexpected identity, without changing the receipt or exit code.
+Verification prints those details only if the receipt matches the supplied
+reports and policy. Invalid inputs and receipt mismatches do not print them.
+
+This view is off by default. Use it locally if suite names, classnames or
+parameterized test names could be sensitive; console output can be captured
+in CI logs. Failed and skipped tests that match the expected list are still
+blocked, but are not reported as missing.
+
 ## Node's built-in JUnit reporter
 
 Tested with Node 24.24.0. Put cases inside one level of named `describe`
