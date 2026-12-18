@@ -87,12 +87,24 @@ With `TESTED_SHA` set as above, run in a fresh output directory:
 out=$(mktemp -d) || exit 2
 runner=0
 node --test --test-reporter=junit cart.test.cjs > "$out/cart.xml" || runner=$?
-python3 test_receipt.py create "$out/run.json" "$out/cart.xml" --revision "$TESTED_SHA" --expected cart.json && test "$runner" -eq 0
+python3 test_receipt.py create "$out/run.json" "$out/cart.xml" \
+  --revision "$TESTED_SHA" --expected cart.json --runner-exit "$runner"
 ```
 
-Require both commands to succeed. A skipped or TODO case can leave Node's
-exit code at zero but still blocks the receipt. Verify against the original
-XML, not a rerun: timing alone changes the digest.
+A runner can fail outside the cases it wrote to XML. For example, Node can
+report a passing test yet exit nonzero when a suite teardown fails. Conversely,
+a skipped or TODO test may leave Node's exit code at zero. Pass
+`--runner-exit` to require **both** a zero exit and passing XML evidence.
+A nonzero exit creates a blocked receipt (exit 1) even if its case counts look
+good. For several reports, supply the aggregate status of the actual run or
+CI step; zero must mean that every producer command succeeded.
+
+This opt-in adds `runner_exit` to the saved receipt (schema `test-receipt/v2`).
+Repeat `--runner-exit` with the independently retained status at verification.
+Without the flag, behavior, output, and the v1 schema stay unchanged. A v1
+pass describes only the provided XML, not the runner's success. This tool
+neither captures nor authenticates the runner exit itself. Verify against the
+original XML, not a rerun: timing alone changes the digest.
 
 Create serializes the receipt before opening the destination, then creates
 the file exclusively. It does not need hard-link support. A disk error or

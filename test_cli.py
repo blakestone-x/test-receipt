@@ -123,6 +123,43 @@ class ReceiptTest(unittest.TestCase):
         self.assertIn("revision", self.cli(1, action="verify", rev="b" * 40))
         self.cli(2)  # exclusive create
 
+    def test_runner_status_is_opt_in_and_must_match_on_verify(self):
+        def run(code, action, report, *flags):
+            return self.raw_cli(code, action, self.receipt, report, "--revision", REV,
+                                "--expected", POLICY, *flags)
+
+        self.assertIn("PASS", run(0, "create", FULL))
+        legacy = json.loads(self.receipt.read_text())
+        self.assertEqual(legacy["schema"], "test-receipt/v1")
+        self.assertNotIn("runner_exit", legacy)
+        self.assertIn("did not record --runner-exit",
+                      run(2, "verify", FULL, "--runner-exit", "0"))
+        self.assertIn("PASS", run(0, "verify", FULL))
+        self.receipt.unlink()
+
+        for runner, report, code, summary in (
+            ("1", FULL, 1, "BLOCK passed=2"),
+            ("0", FULL, 0, "PASS passed=2"),
+            ("0", EXAMPLES / "skipped.xml", 1, "BLOCK passed=1"),
+        ):
+            with self.subTest(runner=runner, report=report.name):
+                flags = ("--runner-exit", runner)
+                for action in ("create", "verify"):
+                    result = run(code, action, report, *flags)
+                    self.assertIn(summary, result)
+                    self.assertTrue(result.rstrip().endswith(f"runner_exit={runner}"))
+                saved = json.loads(self.receipt.read_text())
+                self.assertEqual(saved["schema"], "test-receipt/v2")
+                self.assertEqual(saved["runner_exit"], int(runner))
+                self.assertIs(saved["pass"], code == 0)
+                self.assertIn("requires --runner-exit", run(2, "verify", report))
+                mismatch = run(1, "verify", report, "--runner-exit", "2")
+                self.assertIn("MISMATCH:", mismatch)
+                self.assertIn("runner_exit", mismatch)
+                self.receipt.unlink()
+        run(2, "create", FULL, "--runner-exit", "unknown")
+        self.assertFalse(self.receipt.exists())
+
     def test_interleaved_report_options_and_end_of_options(self):
         first = EXAMPLES / "partial.xml"
         second = self.put(first.read_text().replace("test_empty", "test_total"), "-shard.xml")

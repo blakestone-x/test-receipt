@@ -229,7 +229,7 @@ def evaluate(args):
         hashes.add(digest)
         counts.update(inspect_report(data, seen, report_number))
     identities = {key for key in seen if key[1] != ""}
-    return {
+    result = {
         "schema": "test-receipt/v1",
         "revision": args.revision.lower(),
         "reports_sha256": sorted(hashes),
@@ -241,6 +241,11 @@ def evaluate(args):
         and counts["passed"] == len(expected)
         and not any(counts[key] for key in ("failures", "errors", "skipped")),
     }
+    if args.runner_exit is not None:
+        result["schema"] = "test-receipt/v2"
+        result["runner_exit"] = args.runner_exit
+        result["pass"] = result["pass"] and args.runner_exit == 0
+    return result
 
 
 def write_receipt(path, result):
@@ -267,6 +272,8 @@ def main():
     parser.add_argument("reports", nargs="+", type=Path)
     parser.add_argument("--revision", required=True, help="full Git object ID")
     parser.add_argument("--expected", required=True, type=Path, help="JSON identity list")
+    parser.add_argument("--runner-exit", type=int,
+                        help="externally captured runner exit code (zero is required to pass)")
     args = parser.parse_intermixed_args()
     try:
         result = evaluate(args)
@@ -274,15 +281,23 @@ def main():
             write_receipt(args.receipt, result)
         else:
             saved = load_json(args.receipt)
-            require(isinstance(saved, dict) and saved.keys() == result.keys(),
-                    "invalid receipt fields")
+            require(isinstance(saved, dict), "invalid receipt fields")
+            if saved.get("schema") == "test-receipt/v2":
+                require(args.runner_exit is not None,
+                        "this receipt requires --runner-exit from the original run")
+            elif saved.get("schema") == "test-receipt/v1":
+                require(args.runner_exit is None,
+                        "this receipt did not record --runner-exit")
+            require(saved.keys() == result.keys(), "invalid receipt fields")
             changes = [key for key in result if canonical(saved[key]) != canonical(result[key])]
             if changes:
                 print("MISMATCH: " + ", ".join(changes), file=sys.stderr)
                 return 1
+        runner_summary = [] if args.runner_exit is None else [f"runner_exit={args.runner_exit}"]
         print("PASS" if result["pass"] else "BLOCK",
               *(f"{k}={v}" for k, v in result["counts"].items()),
-              f"missing={result['missing']} unexpected={result['unexpected']}")
+              f"missing={result['missing']} unexpected={result['unexpected']}",
+              *runner_summary)
         return 0 if result["pass"] else 1
     except (OSError, ValueError, ET.ParseError, LookupError, RecursionError) as exc:
         print(f"INVALID: {exc}", file=sys.stderr)
