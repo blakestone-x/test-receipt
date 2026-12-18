@@ -292,6 +292,33 @@ class ReceiptTest(unittest.TestCase):
         self.assertIn("errors=1 skipped=0 missing=1 unexpected=0",
                       self.cli(1, self.put(only_collection), expected=expected))
 
+    def test_pytest_collection_skip_blocks_without_granting_test_coverage(self):
+        collection = ('<testcase classname="" name="test_optional" time="0.0">'
+                      '<skipped message="collection skipped">synthetic optional dependency</skipped>'
+                      '</testcase>')
+        passing = '<testcase classname="test_cart" name="test_good"/>'
+        xml = ('<testsuites><testsuite name="pytest" tests="2" skipped="1">'
+               + collection + passing + '</testsuite></testsuites>')
+        path = self.put(xml)
+        expected = self.put('[["pytest","test_cart","test_good"]]', "expected.json")
+        for action in ("create", "verify"):
+            self.assertIn("BLOCK passed=1 failures=0 errors=0 skipped=1 missing=0 unexpected=0",
+                          self.cli(1, path, action=action, expected=expected))
+        self.assertNotIn("synthetic optional dependency", self.receipt.read_text())
+        self.receipt.unlink()
+        expected.write_text('[["pytest","test_cart","test_good"],["pytest","test_optional","test_extra"]]',
+                            encoding="utf-8")
+        self.assertIn("skipped=1 missing=1 unexpected=0", self.cli(1, path, expected=expected))
+        self.receipt.unlink()
+        for invalid in (
+            xml.replace("collection skipped", "regular skip"),
+            xml.replace('classname="" ', ""),
+            xml.replace('skipped="1"', 'skipped="0"'),
+            xml.replace(passing, collection).replace('skipped="1"', 'skipped="2"'),
+        ):
+            self.cli(2, self.put(invalid), expected=expected)
+            self.assertFalse(self.receipt.exists())
+
     def test_collection_error_does_not_relax_duplicates_or_counts(self):
         case = ('<testcase classname="" name="test_broken">'
                 '<error message="collection failure"/></testcase>')

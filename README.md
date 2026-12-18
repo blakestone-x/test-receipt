@@ -123,9 +123,10 @@ Create never overwrites or removes that file for you.
   empty `property` elements with `name` and `value` attributes, as emitted by
   pytest's `record_property` in xunit1. This metadata does not affect identity
   or outcome and is covered by the report digest. Pytest may also record a
-  collection failure before it knows any testcase identity. An explicit empty
-  classname with an error marked `collection failure` counts toward errors and
-  blocks the gate, but does not satisfy any reviewed testcase identity. Other
+  collection failure or skip before it knows any testcase identity. An explicit
+  empty classname with an error marked `collection failure` or a skip marked
+  `collection skipped` counts toward errors or skips and blocks the gate, but
+  does not satisfy any reviewed testcase identity. Other
   missing or blank classnames remain invalid. If supplied, suite/root
   tests, failures, errors and skipped counters must agree; disabled must be
   zero. Other suite metadata is ignored. Use only producers with these

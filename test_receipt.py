@@ -43,9 +43,9 @@ def load_json(path):
     return json.loads(read(path).decode("utf-8"), object_pairs_hook=unique_object)
 
 
-def identity(row, *, collection_error=False):
+def identity(row, *, collection_outcome=False):
     require(isinstance(row, list) and len(row) == 3, "expected a triple")
-    fields = (row[0], row[2]) if collection_error and row[1] == "" else row
+    fields = (row[0], row[2]) if collection_outcome and row[1] == "" else row
     require(all(isinstance(s, str) and s.strip() for s in fields), "blank identity field")
     for field in row:
         field.encode("utf-8")
@@ -170,15 +170,18 @@ def inspect_report(data, seen, report_number):
             else:
                 case_number += 1
                 result, todo_failure = outcome(child)
-                # pytest records a failed collection before it has a
-                # testcase identity. Keep the blank classname only for this
-                # explicit error shape, never for a reviewed testcase.
-                collection_error = (
+                # pytest records collection failures or skips before it has
+                # a testcase identity. Allow the empty classname only for
+                # these explicit markers, never for a reviewed testcase.
+                collection_outcome = (
                     result == "errors"
                     and child.find("error").attrib == {"message": "collection failure"}
+                ) or (
+                    result == "skipped"
+                    and child.find("skipped").attrib == {"message": "collection skipped"}
                 )
                 key = identity([suite.get("name"), child.get("classname"), child.get("name")],
-                               collection_error=collection_error)
+                               collection_outcome=collection_outcome)
                 location = report_number, suite_number, case_number
                 previous = seen.get(key)
                 if previous is not None:
