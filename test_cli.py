@@ -482,6 +482,34 @@ class ReceiptTest(unittest.TestCase):
         self.assertIn("group tests in a suite", self.cli(2, self.put(xml)))
         self.assertFalse(self.receipt.exists())
 
+    def test_node_failed_file_wrapper_is_blocked_without_identity(self):
+        # Minimized Node 24 output, after a module import failed before tests ran.
+        marker = ('<testcase name="fixture.cjs" time="0.01" classname="test" '
+                  'file="fixture.cjs" failure="test failed">'
+                  '<failure type="testCodeFailure" message="test failed">'
+                  "[Error: test failed] { code: 'ERR_TEST_FAILURE', failureType: 'testCodeFailure', "
+                  "cause: 'test failed', exitCode: 1, signal: null }</failure></testcase>")
+        suite = ('<testsuite name="cart"><testcase classname="cart" name="total"/>'
+                 '</testsuite>')
+        expected = self.put('[["cart","cart","total"]]', "policy.json")
+        report = self.put('<testsuites tests="2" failures="1">' + marker + suite + '</testsuites>')
+        self.assertIn("passed=1 failures=1 errors=0 skipped=0 missing=0 unexpected=0",
+                      self.cli(1, report, expected=expected))
+        self.cli(1, report, expected=expected, action="verify")
+        self.receipt.unlink()
+        self.assertIn("duplicate failed-file record",
+                      self.cli(2, self.put("<testsuites>" + marker + marker + suite + "</testsuites>"),
+                               expected=expected))
+        for unsupported in (marker.replace('name="fixture.cjs"', 'name="top"'),
+                            marker.replace('type="testCodeFailure"', 'type="other"'),
+                            marker.replace('exitCode: 1', 'exitCode: 0'),
+                            marker.replace('exitCode: 1, signal: null', 'stack: fictional'),
+                            marker.replace('message="test failed"', 'message="another failure"')):
+            with self.subTest(unsupported=unsupported):
+                self.cli(2, self.put("<testsuites>" + unsupported + suite + "</testsuites>"),
+                         expected=expected)
+                self.assertFalse(self.receipt.exists())
+
     def test_node_unscoped_skip_is_blocked_without_identity_coverage(self):
         # Minimized Node 24 output from a passing describe and a skipped describe.
         suite = ('<testsuite name="cart"><testcase classname="cart" name="total"/>'

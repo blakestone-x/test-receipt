@@ -127,7 +127,13 @@ blocks. Top-level tests produce cases without a suite; nested suites aren't
 supported either. As an exception, an explicit Node-style unscoped skip or TODO can produce a blocked receipt.
 A skipped `describe` and a skipped top-level test can look identical in XML.
 Each marker adds one skip and supplies no test identity or coverage. A failing
-TODO must also match the overlapping outcome rule below. For example,
+TODO must also match the overlapping outcome rule below. Node can report a
+failed file outside any suite, as in a module import or syntax failure.
+An explicit failed-file wrapper adds one reported failure and no coverage;
+the wrapper does not establish the cause. This narrow form requires matching
+name/file fields and explicit Node process-exit details. File record strings
+are compared exactly (not normalized or printed), separately from test
+identities; relative and absolute aliases cannot be deduplicated. For example,
 save this as `cart.test.cjs`:
 
 ```js
@@ -175,7 +181,7 @@ Create never overwrites or removes that file for you.
 ## Scope
 
 - Flat `testsuite` or `testsuites` with direct suites and the unscoped Node
-  skip/TODO exceptions above. Every suite must have cases. No namespaces, DOCTYPE, duplicate report digests or repeated identities
+  skip/TODO and failed-file exceptions above. Every suite must have cases. No namespaces, DOCTYPE, duplicate report digests or repeated identities
   (including retries across shards). Duplicate identities show both locations
   using 1-based report, suite and testcase positions. Pytest may emit two XML
   cases for one test when both the test body and teardown fail; this remains

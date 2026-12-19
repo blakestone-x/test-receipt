@@ -145,16 +145,31 @@ def position(report, suite, case):
     return f"report {report}, suite {suite}, testcase {case}"
 
 
-def check_unscoped_node_skip(case):
-    # Node reports an entirely skipped describe block outside any named
-    # testsuite. Top-level skips and TODOs also lack a suite. Their explicit
-    # markers block the receipt without supplying a reviewed test identity.
-    skipped = case.find("skipped")
+def unscoped_node_outcome(case):
+    # Explicit unscoped markers block without supplying a reviewed identity.
     require(
         case.attrib.keys() - {"failure"} == {"name", "classname", "time", "file"}
         and case.get("classname") == "test"
-        and all(case.get(field).strip() for field in ("name", "time", "file"))
-        and len(case) in (1, 2)
+        and all(case.get(field).strip() for field in ("name", "time", "file")),
+        "testcase outside a named testsuite; group tests in a suite",
+    )
+    # A failed module (for example, an import or syntax error) can be
+    # represented by a filename-shaped wrapper. Do not guess the cause.
+    failure = case.find("failure")
+    if (len(case) == 1 and failure is not None
+            and case.get("name") == case.get("file")
+            and case.get("failure") == "test failed"
+            and failure.attrib == {"type": "testCodeFailure", "message": "test failed"}
+            and re.fullmatch(
+                r"\[Error: test failed\] \{ code: 'ERR_TEST_FAILURE', failureType: 'testCodeFailure', "
+                r"cause: 'test failed', exitCode: [1-9][0-9]{0,9}, signal: null \}",
+                (failure.text or "").strip(),
+            )):
+        result, todos = outcome(case)
+        return result, todos, case.get("file")
+    skipped = case.find("skipped")
+    require(
+        len(case) in (1, 2)
         and skipped is not None
         and skipped.attrib.keys() == {"type", "message"}
         and skipped.get("type") in {"skipped", "todo"},
@@ -163,10 +178,10 @@ def check_unscoped_node_skip(case):
     result, todo_failure = outcome(case)
     require(result == "skipped" and len(case) == 1 + todo_failure,
             "unsupported unscoped skip or TODO details")
-    return todo_failure
+    return result, todo_failure, None
 
 
-def inspect_report(data, seen, report_number):
+def inspect_report(data, seen, seen_failed_files, report_number):
     root = ET.fromstring(data, parser=ET.XMLParser(target=LimitedTree()))
     require(root.tag in {"testsuite", "testsuites"}, "unsupported JUnit root")
     total = Counter()
@@ -175,8 +190,12 @@ def inspect_report(data, seen, report_number):
         container(root, {"testsuite", "testcase"})
         require(len(root), "empty report")
         for case in root.findall("testcase"):
-            all_todo_failures += check_unscoped_node_skip(case)
-            total["skipped"] += 1
+            result, todo_failures, failed_file = unscoped_node_outcome(case)
+            if failed_file is not None:
+                require(failed_file not in seen_failed_files, "duplicate failed-file record")
+                seen_failed_files.add(failed_file)
+            all_todo_failures += todo_failures
+            total[result] += 1
     suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
     for suite_number, suite in enumerate(suites, 1):
         container(suite, LOGS | {"properties", "testcase"})
@@ -241,7 +260,7 @@ def evaluate(args):
             "revision must be 40 or 64 hexadecimal digits")
     require(len(args.reports) <= MAX_REPORTS, "too many reports")
     expected = policy(args.expected)
-    seen, hashes, counts = {}, set(), Counter()
+    seen, seen_failed_files, hashes, counts = {}, set(), set(), Counter()
     remaining = MAX_BYTES
     for report_number, path in enumerate(args.reports, 1):
         data = read(path, remaining)
@@ -249,7 +268,7 @@ def evaluate(args):
         digest = sha256(data).hexdigest()
         require(digest not in hashes, "duplicate report")
         hashes.add(digest)
-        counts.update(inspect_report(data, seen, report_number))
+        counts.update(inspect_report(data, seen, seen_failed_files, report_number))
     identities = {key for key in seen if key[1] != ""}
     missing, unexpected = expected - identities, identities - expected
     result = {
