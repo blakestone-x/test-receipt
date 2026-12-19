@@ -366,6 +366,52 @@ class ReceiptTest(unittest.TestCase):
         self.assertNotIn("synthetic", self.receipt.read_text())
         self.assertFalse(json.loads(self.receipt.read_text())["pass"])
 
+    def test_vitest_soft_assertion_details_count_as_one_failed_test(self):
+        # Minimized Vitest 4.1.12 JUnit output from two failing expect.soft calls.
+        first = '<failure message="fictional first" type="AssertionError">fictional log</failure>'
+        second = '<failure message="fictional second" type="AssertionError">fictional log</failure>'
+        failed_case = (
+            '<testcase classname="cart.test.js" name="cart &gt; totals" time="0.01">'
+            + first + second + '</testcase>'
+        )
+        xml = (
+            '<testsuites name="vitest tests" tests="2" failures="1" errors="0">'
+            '<testsuite name="cart.test.js" tests="2" failures="1" errors="0" skipped="0">'
+            '<testcase classname="cart.test.js" name="cart &gt; empty" time="0.01"/>'
+            + failed_case + '</testsuite></testsuites>'
+        )
+        reviewed = self.put(json.dumps([
+            ["cart.test.js", "cart.test.js", "cart > empty"],
+            ["cart.test.js", "cart.test.js", "cart > totals"],
+        ]), "vitest-policy.json")
+        path = self.put(xml)
+        self.assertEqual(self.cli(1, path, expected=reviewed),
+                         "BLOCK passed=1 failures=1 errors=0 skipped=0 missing=0 unexpected=0\n")
+        self.assertNotIn("fictional", self.receipt.read_text(encoding="utf-8"))
+        result = self.verify_json(path, expected=reviewed)
+        self.assertEqual((result.returncode, result.stderr), (1, ""))
+        self.assertNotIn("fictional", result.stdout)
+        self.assertEqual(json.loads(result.stdout), {
+            "schema": "test-receipt-verification/v1",
+            "outcome": "verified_block",
+            "counts": {"passed": 1, "failures": 1, "errors": 0, "skipped": 0},
+            "missing": 0, "unexpected": 0, "runner_exit": None,
+        })
+        self.receipt.unlink()
+        for invalid, message in (
+            (xml.replace("vitest tests", "other producer"), "multiple outcome markers"),
+            (xml.replace(' tests="2"', "", 1), "multiple outcome markers"),
+            (xml.replace(' skipped="0"', ""), "multiple outcome markers"),
+            (xml.replace('failures="1"', 'failures="2"'), "inconsistent failures count"),
+            (xml.replace(second, '<error message="mixed"/>'), "multiple outcome markers"),
+            (xml.replace(second, '<skipped/>'), "multiple outcome markers"),
+            (xml.replace(second, '<failure message="untyped"/>'), "multiple outcome markers"),
+            (xml.replace(failed_case, failed_case * 2), "duplicate test identity"),
+        ):
+            with self.subTest(message=message):
+                self.assertIn(message, self.cli(2, self.put(invalid), expected=reviewed))
+                self.assertFalse(self.receipt.exists())
+
     def test_node_assertion_todo_allows_trimmed_terminal_newline(self):
         xml = self.node_expected_failure_xml().replace(
             'failure="synthetic"', 'failure="Expected a&#10;&#10;1 !== 2&#10;"').replace(

@@ -198,7 +198,11 @@ Create never overwrites or removes that file for you.
   failure for an expected-failing TODO. The failure messages must match, with
   terminal CR/LF in the case attribute allowed. The receipt counts that identity once
   as skipped (never passed) and still checks Node's overlapping XML failure
-  count. Other multi-marker shapes remain invalid. Text logs and suite
+  count. Vitest 4.1.12's default `vitest tests` JUnit wrapper can also report
+  multiple failure details for one case (for example, with `expect.soft()`).
+  With matching root and suite counters, that counts as one failed testcase,
+  not multiple testcases or failures. This is a format check, not producer
+  authentication. Other multi-marker shapes remain invalid. Text logs and suite
   properties are ignored. A testcase may also have one `properties` element containing only
   empty `property` elements with `name` and `value` attributes, as emitted by
   pytest's `record_property` in xunit1. This metadata does not affect identity

@@ -97,7 +97,7 @@ def check_counts(node, counts, todo_failures):
                     f"inconsistent {key} count")
 
 
-def outcome(case):
+def outcome(case, *, vitest_failure_details=False):
     container(case, LOGS | OUTCOMES.keys() | {"properties"})
     allowed = {"name", "classname", "time", "file", "line"}
     # Node's JUnit reporter also puts the failure message on the case.
@@ -137,6 +137,19 @@ def outcome(case):
             )
         ):
             return "skipped", 1
+    # Vitest records each soft assertion separately, but its counters
+    # count the failed testcase only once. Never coalesce mixed outcomes.
+    if (
+        vitest_failure_details
+        and len(marks) > 1
+        and set(marks) == {"failures"}
+        and case.attrib.keys() - {"file"} == {"name", "classname", "time"}
+        and all(
+            detail.attrib.keys() == {"message", "type"} and detail.get("type").strip()
+            for detail in case.findall("failure")
+        )
+    ):
+        return "failures", 0
     require(len(marks) <= 1, "multiple outcome markers")
     return (marks[0] if marks else "passed"), 0
 
@@ -213,12 +226,19 @@ def inspect_report(data, seen, seen_failed_files, report_number):
             all_todo_failures += todo_failures
             total[result] += 1
     pytest_report = root.tag == "testsuites" and root.get("name") == "pytest tests"
+    vitest_report = (
+        root.tag == "testsuites" and root.get("name") == "vitest tests"
+        and {"tests", "failures", "errors"} <= root.attrib.keys()
+    )
     suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
     for suite_number, suite in enumerate(suites, 1):
         container(suite, LOGS | {"properties", "testcase"})
         counts = Counter()
         todo_failures = 0
         case_number = 0
+        vitest_failure_details = (
+            vitest_report and {"tests", "failures", "errors", "skipped"} <= suite.attrib.keys()
+        )
         for child in suite:
             if child.tag == "properties":
                 container(child, {"property"})
@@ -227,7 +247,7 @@ def inspect_report(data, seen, seen_failed_files, report_number):
                 require(not len(child), "nested log")
             else:
                 case_number += 1
-                result, todo_failure = outcome(child)
+                result, todo_failure = outcome(child, vitest_failure_details=vitest_failure_details)
                 # pytest records exact collection markers before it has a
                 # testcase identity. Its CLI prefix can fill the classname.
                 collection_marker = (
