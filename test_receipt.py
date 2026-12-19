@@ -299,7 +299,11 @@ def main():
                         help="externally captured runner exit code (zero is required to pass)")
     parser.add_argument("--show-identities", action="store_true",
                         help="print exact missing and unexpected identities (may contain private names)")
+    parser.add_argument("--json", action="store_true",
+                        help="print a counts-only outcome for an exactly verified receipt")
     args = parser.parse_intermixed_args()
+    if args.json and (args.action != "verify" or args.show_identities):
+        parser.error("--json is only available on verify without --show-identities")
     try:
         result, missing, unexpected = evaluate(args)
         if args.action == "create":
@@ -318,6 +322,16 @@ def main():
             if changes:
                 print("MISMATCH: " + ", ".join(changes), file=sys.stderr)
                 return 1
+        if args.json:
+            print(json.dumps({
+                "schema": "test-receipt-verification/v1",
+                "outcome": "verified_pass" if result["pass"] else "verified_block",
+                "counts": result["counts"],
+                "missing": result["missing"],
+                "unexpected": result["unexpected"],
+                "runner_exit": result.get("runner_exit"),
+            }, sort_keys=True))
+            return 0 if result["pass"] else 1
         runner_summary = [] if args.runner_exit is None else [f"runner_exit={args.runner_exit}"]
         print("PASS" if result["pass"] else "BLOCK",
               *(f"{k}={v}" for k, v in result["counts"].items()),

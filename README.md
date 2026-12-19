@@ -77,6 +77,32 @@ parameterized test names could be sensitive; console output can be captured
 in CI logs. Failed and skipped tests that match the expected list are still
 blocked, but are not reported as missing.
 
+
+## Consume a verified result locally
+
+Use `verify --json` instead of parsing the human-readable verdict:
+
+```sh
+python3 test_receipt.py verify run.json first.xml second.xml --revision "$TARGET_SHA" --expected expected.json --json
+```
+
+If the receipt records a runner exit code, supply the original externally
+captured value with `--runner-exit` as usual. Only an exact verification emits
+one JSON object on stdout. Its schema is `test-receipt-verification/v1`, its
+`outcome` is `verified_pass` (exit **0**) or `verified_block` (exit **1**), and
+it includes the `counts` object (`passed`, `failures`, `errors`, `skipped`),
+`missing` and `unexpected` totals, and `runner_exit` (an integer, or `null`
+when unrecorded). A mismatch (exit **1**) or invalid input (exit **2**) produces
+no stdout and keeps the usual stderr diagnostic. Consumers must not treat
+an empty stdout or an absent runner exit as proof of success.
+
+JSON mode does not include testcase identities, paths, XML text, revision, or
+digests. It cannot be combined with `--show-identities`. Default output and
+saved receipt files are unchanged. Verification confirms that the receipt
+matches the supplied reports, policy, declared revision, and any supplied
+runner exit; it does not authenticate their origin or associate them with
+a run, job, or attempt.
+
 ## Exercise the release check with pytest
 
 If you already have pytest installed, run the fictional end-to-end example:

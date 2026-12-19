@@ -46,6 +46,51 @@ class ReceiptTest(unittest.TestCase):
         self.assertNotIn("Traceback", output)
         return output
 
+    def verify_json(self, report=FULL, *extra, rev=REV):
+        return subprocess.run(
+            [sys.executable, ROOT / "test_receipt.py", "verify", self.receipt, report,
+             "--json", "--revision", rev, "--expected", POLICY, *extra],
+            cwd=self.tmp, capture_output=True, text=True, timeout=10,
+        )
+
+    def test_verify_json_returns_only_redacted_verified_outcome(self):
+        self.cli(0, FULL)
+        before = self.receipt.read_bytes()
+        output = self.verify_json()
+        self.assertEqual((output.returncode, output.stderr), (0, ""))
+        self.assertEqual(json.loads(output.stdout), {
+            "schema": "test-receipt-verification/v1",
+            "outcome": "verified_pass",
+            "counts": {"passed": 2, "failures": 0, "errors": 0, "skipped": 0},
+            "missing": 0, "unexpected": 0, "runner_exit": None,
+        })
+        self.assertEqual(self.receipt.read_bytes(), before)
+        self.assertEqual(self.cli(0, FULL, action="verify"),
+                         "PASS passed=2 failures=0 errors=0 skipped=0 missing=0 unexpected=0\n")
+
+    def test_verify_json_distinguishes_verified_block_from_mismatch(self):
+        self.raw_cli(1, "create", self.receipt, FULL,
+                     "--revision", REV, "--expected", POLICY, "--runner-exit", "7")
+        output = self.verify_json(FULL, "--runner-exit", "7")
+        self.assertEqual((output.returncode, output.stderr), (1, ""))
+        verified = json.loads(output.stdout)
+        self.assertEqual((verified["outcome"], verified["runner_exit"]), ("verified_block", 7))
+        mismatch = self.verify_json(FULL, "--runner-exit", "0")
+        self.assertEqual((mismatch.returncode, mismatch.stdout), (1, ""))
+        self.assertIn("MISMATCH:", mismatch.stderr)
+        invalid = self.verify_json()
+        self.assertEqual((invalid.returncode, invalid.stdout), (2, ""))
+        self.assertIn("INVALID:", invalid.stderr)
+
+    def test_verify_json_disallows_create_and_identity_output(self):
+        self.raw_cli(2, "create", self.receipt, FULL,
+                     "--revision", REV, "--expected", POLICY, "--json")
+        self.assertFalse(self.receipt.exists())
+        self.cli(0, FULL)
+        output = self.verify_json(FULL, "--show-identities")
+        self.assertEqual((output.returncode, output.stdout), (2, ""))
+        self.assertIn("--show-identities", output.stderr)
+
     def create_with_fault(self):
         argv = [str(ROOT / "test_receipt.py"), "create", str(self.receipt), str(FULL),
                 "--revision", REV, "--expected", str(POLICY)]
