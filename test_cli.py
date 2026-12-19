@@ -46,10 +46,10 @@ class ReceiptTest(unittest.TestCase):
         self.assertNotIn("Traceback", output)
         return output
 
-    def verify_json(self, report=FULL, *extra, rev=REV):
+    def verify_json(self, report=FULL, *extra, rev=REV, expected=POLICY):
         return subprocess.run(
             [sys.executable, ROOT / "test_receipt.py", "verify", self.receipt, report,
-             "--json", "--revision", rev, "--expected", POLICY, *extra],
+             "--json", "--revision", rev, "--expected", expected, *extra],
             cwd=self.tmp, capture_output=True, text=True, timeout=10,
         )
 
@@ -450,6 +450,63 @@ class ReceiptTest(unittest.TestCase):
         ):
             self.cli(2, self.put(invalid), expected=expected)
             self.assertFalse(self.receipt.exists())
+
+    def test_pytest_prefixed_collection_is_not_test_coverage(self):
+        # Minimized pytest 9.2 xunit1 and xunit2 with --junit-prefix=qa
+        # --continue-on-collection-errors.
+        collection_error = (
+            '<testcase classname="qa" name="test_broken" time="0.000" FILE>'
+            '<error message="collection failure">fictional error</error></testcase>'
+        )
+        template = (
+            '<testsuites name="pytest tests"><testsuite name="custom" '
+            'tests="6" errors="2" failures="1" skipped="2">'
+            + collection_error
+            + '<testcase classname="qa" name="test_optional" time="0.000" FILE>'
+            '<skipped message="collection skipped">fictional skip</skipped></testcase>'
+            '<testcase classname="qa.test_good" name="test_pass" time="0.000"/>'
+            '<testcase classname="qa.test_good" name="test_skip" time="0.000">'
+            '<skipped message="collection skipped" type="pytest.skip"/></testcase>'
+            '<testcase classname="qa.test_good" name="test_setup" time="0.000">'
+            '<error message="failed on setup with collection failure"/></testcase>'
+            '<testcase classname="qa.test_good" name="test_fail" time="0.000">'
+            '<failure message="collection failure"/></testcase>'
+            '</testsuite></testsuites>'
+        )
+        reviewed = [
+            ["custom", "qa.test_good", name]
+            for name in ("test_pass", "test_skip", "test_setup", "test_fail")
+        ]
+        policy = self.put(json.dumps(reviewed), "policy.json")
+        for file_metadata in ('', 'file="fictional.py"'):
+            with self.subTest(file_metadata=file_metadata):
+                path = self.put(template.replace("FILE", file_metadata))
+                self.assertIn("errors=2 skipped=2 missing=0 unexpected=0",
+                              self.cli(1, path, expected=policy))
+                verified = self.verify_json(path, expected=policy)
+                self.assertEqual((verified.returncode, verified.stderr), (1, ""))
+                report = json.loads(verified.stdout)
+                self.assertEqual(
+                    (report["outcome"], report["missing"], report["unexpected"]),
+                    ("verified_block", 0, 0),
+                )
+                self.assertNotIn("fictional", self.receipt.read_text(encoding="utf-8"))
+                self.receipt.unlink()
+        mistaken_policy = self.put(json.dumps(reviewed + [
+            ["custom", "qa", "test_broken"], ["custom", "qa", "test_optional"],
+        ]), "mistaken-policy.json")
+        self.assertIn("errors=2 skipped=2 missing=2 unexpected=0",
+                      self.cli(1, path, expected=mistaken_policy))
+        self.receipt.unlink()
+        different_wrapper = template.replace("pytest tests", "another producer")
+        self.assertIn("errors=2 skipped=2 missing=0 unexpected=2",
+                      self.cli(1, self.put(different_wrapper.replace("FILE", "")),
+                               expected=policy))
+        self.receipt.unlink()
+        duplicate = template.replace('tests="6" errors="2"', 'tests="7" errors="3"')
+        duplicate = duplicate.replace(collection_error, collection_error * 2).replace("FILE", "")
+        self.assertIn("duplicate test identity", self.cli(2, self.put(duplicate), expected=policy))
+        self.assertFalse(self.receipt.exists())
 
     def test_collection_error_does_not_relax_duplicates_or_counts(self):
         case = ('<testcase classname="" name="test_broken">'

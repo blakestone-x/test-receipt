@@ -212,6 +212,7 @@ def inspect_report(data, seen, seen_failed_files, report_number):
                 seen_failed_files.add(failed_file)
             all_todo_failures += todo_failures
             total[result] += 1
+    pytest_report = root.tag == "testsuites" and root.get("name") == "pytest tests"
     suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
     for suite_number, suite in enumerate(suites, 1):
         container(suite, LOGS | {"properties", "testcase"})
@@ -227,18 +228,28 @@ def inspect_report(data, seen, seen_failed_files, report_number):
             else:
                 case_number += 1
                 result, todo_failure = outcome(child)
-                # pytest records collection failures or skips before it has
-                # a testcase identity. Allow the empty classname only for
-                # these explicit markers, never for a reviewed testcase.
-                collection_outcome = (
+                # pytest records exact collection markers before it has a
+                # testcase identity. Its CLI prefix can fill the classname.
+                collection_marker = (
                     result == "errors"
                     and child.find("error").attrib == {"message": "collection failure"}
                 ) or (
                     result == "skipped"
                     and child.find("skipped").attrib == {"message": "collection skipped"}
                 )
-                key = identity([suite.get("name"), child.get("classname"), child.get("name")],
-                               collection_outcome=collection_outcome)
+                classname = child.get("classname")
+                collection_outcome = collection_marker and (
+                    classname == "" or (
+                        pytest_report and child.attrib.keys() - {"file"} == {
+                            "classname", "name", "time"
+                        }
+                    )
+                )
+                # Deduplicate raw collection records apart from actual tests.
+                key = collection_outcome, identity(
+                    [suite.get("name"), classname, child.get("name")],
+                    collection_outcome=collection_outcome,
+                )
                 location = report_number, suite_number, case_number
                 previous = seen.get(key)
                 if previous is not None:
@@ -285,7 +296,7 @@ def evaluate(args):
         require(digest not in hashes, "duplicate report")
         hashes.add(digest)
         counts.update(inspect_report(data, seen, seen_failed_files, report_number))
-    identities = {key for key in seen if key[1] != ""}
+    identities = {key for collection_outcome, key in seen if not collection_outcome}
     missing, unexpected = expected - identities, identities - expected
     result = {
         "schema": "test-receipt/v1",

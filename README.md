@@ -206,8 +206,12 @@ Create never overwrites or removes that file for you.
   collection failure or skip before it knows any testcase identity. An explicit
   empty classname with an error marked `collection failure` or a skip marked
   `collection skipped` counts toward errors or skips and blocks the gate, but
-  does not satisfy any reviewed testcase identity. Other
-  missing or blank classnames remain invalid. If supplied, suite/root
+  does not satisfy any reviewed testcase identity. This also applies to those
+  exact markers in pytest's `<testsuites name="pytest tests">` wrapper when
+  `--junit-prefix` fills the collection classname (xunit1 or xunit2).
+  A prior BLOCK receipt that counted a prefixed collection row as a testcase
+  may mismatch; create a new receipt from the original XML and policy.
+  Other missing or blank classnames remain invalid. If supplied, suite/root
   tests, failures, errors and skipped counters must agree; disabled must be
   zero. Other suite metadata is ignored. Use only producers with these
   conventions; this is not a universal JUnit schema validator.
