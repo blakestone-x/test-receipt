@@ -497,10 +497,26 @@ class ReceiptTest(unittest.TestCase):
                       self.cli(1, report, expected=expected))
         self.cli(1, report, expected=expected, action="verify")
         self.receipt.unlink()
+        # Relative Node arguments can produce a relative name and absolute file.
+        for name, file in (("checks/fixture.cjs", "/local/checks/fixture.cjs"),
+                           ("fixture.cjs", r"C:\local\fixture.cjs")):
+            with self.subTest(name=name, file=file):
+                wrapper = marker.replace('name="fixture.cjs"', f'name="{name}"')
+                wrapper = wrapper.replace('file="fixture.cjs"', f'file="{file}"')
+                relative = self.put("<testsuites>" + wrapper + suite + "</testsuites>")
+                output = self.cli(1, relative, expected=expected)
+                self.assertIn("failures=1", output)
+                self.assertNotIn(file, output)
+                self.cli(1, relative, expected=expected, action="verify")
+                self.receipt.unlink()
         self.assertIn("duplicate failed-file record",
                       self.cli(2, self.put("<testsuites>" + marker + marker + suite + "</testsuites>"),
                                expected=expected))
+        relative = marker.replace('file="fixture.cjs"', 'file="/local/checks/fixture.cjs"')
         for unsupported in (marker.replace('name="fixture.cjs"', 'name="top"'),
+                            relative.replace('name="fixture.cjs"', 'name="other/fixture.cjs"'),
+                            relative.replace('name="fixture.cjs"', 'name="../fixture.cjs"'),
+                            relative.replace('name="fixture.cjs"', 'name="/other/fixture.cjs"'),
                             marker.replace('type="testCodeFailure"', 'type="other"'),
                             marker.replace('exitCode: 1', 'exitCode: 0'),
                             marker.replace('exitCode: 1, signal: null', 'stack: fictional'),

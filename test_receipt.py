@@ -4,7 +4,7 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -145,6 +145,22 @@ def position(report, suite, case):
     return f"report {report}, suite {suite}, testcase {case}"
 
 
+def node_file_label(name, file):
+    if name == file:
+        return True
+    # Relative Node invocations keep the supplied label in "name" but use
+    # an absolute "file". This is a shape check, not path identity proof.
+    path_type = PurePosixPath if file.startswith("/") else PureWindowsPath
+    label, full = path_type(name), path_type(file)
+    parts = label.parts
+    return (
+        full.is_absolute() and not label.anchor and bool(parts)
+        and ".." not in parts and ".." not in full.parts
+        and len(parts) < len(full.parts)
+        and full.parts[-len(parts):] == parts
+    )
+
+
 def unscoped_node_outcome(case):
     # Explicit unscoped markers block without supplying a reviewed identity.
     require(
@@ -157,7 +173,7 @@ def unscoped_node_outcome(case):
     # represented by a filename-shaped wrapper. Do not guess the cause.
     failure = case.find("failure")
     if (len(case) == 1 and failure is not None
-            and case.get("name") == case.get("file")
+            and node_file_label(case.get("name"), case.get("file"))
             and case.get("failure") == "test failed"
             and failure.attrib == {"type": "testCodeFailure", "message": "test failed"}
             and re.fullmatch(

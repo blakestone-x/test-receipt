@@ -130,8 +130,10 @@ Each marker adds one skip and supplies no test identity or coverage. A failing
 TODO must also match the overlapping outcome rule below. Node can report a
 failed file outside any suite, as in a module import or syntax failure.
 An explicit failed-file wrapper adds one reported failure and no coverage;
-the wrapper does not establish the cause. This narrow form requires matching
-name/file fields and explicit Node process-exit details. File record strings
+the wrapper does not establish the cause. This narrow form requires explicit Node process-exit details and either
+identical name/file fields or a relative name matching the final path
+components of the absolute file field. This is a format check, not proof
+of path identity. Signalled worker endings are not covered. File record strings
 are compared exactly (not normalized or printed), separately from test
 identities; relative and absolute aliases cannot be deduplicated. For example,
 save this as `cart.test.cjs`:
