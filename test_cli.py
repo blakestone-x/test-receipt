@@ -437,6 +437,55 @@ class ReceiptTest(unittest.TestCase):
         self.assertIn("group tests in a suite", self.cli(2, self.put(xml)))
         self.assertFalse(self.receipt.exists())
 
+    def test_node_unscoped_skip_is_blocked_without_identity_coverage(self):
+        # Minimized Node 24 output from a passing describe and a skipped describe.
+        suite = ('<testsuite name="cart"><testcase classname="cart" name="total"/>'
+                 '</testsuite>')
+        marker = ('<testcase name="extras" time="0.000070" classname="test" '
+                  'file="/fixture/cart.test.cjs"><skipped type="skipped" message="true"/>'
+                  '</testcase>')
+        for included in (True, False):
+            with self.subTest(included=included):
+                xml = ('<testsuites tests="%d" skipped="1">' % (2 if included else 1)
+                       + (suite if included else "") + marker + "</testsuites>")
+                expected = self.put(json.dumps([
+                    ["cart", "cart", "total"],
+                    ["extras", "extras", "optional"],
+                    ["extras", "test", "extras"],
+                ]), "policy.json")
+                report = self.put(xml)
+                kwargs = ("--revision", REV, "--runner-exit", "0", "--expected", expected)
+                self.raw_cli(1, "create", self.receipt, report, *kwargs)
+                saved = json.loads(self.receipt.read_text(encoding="utf-8"))
+                self.assertFalse(saved["pass"])
+                self.assertEqual(saved["missing"], 2 if included else 3)
+                self.assertEqual(saved["unexpected"], 0)
+                self.assertEqual(saved["counts"]["skipped"], 1)
+                self.assertNotIn("extras", json.dumps(saved))
+                output = self.raw_cli(1, "verify", self.receipt, report, *kwargs)
+                self.assertIn("skipped=1", output)
+                self.receipt.unlink()
+
+    def test_only_exact_unscoped_skip_shape_is_accepted(self):
+        marker = ('<testcase name="extras" time="0.000070" classname="test" '
+                  'file="/fixture/cart.test.cjs"><skipped type="skipped" message="true"/>'
+                  '</testcase>')
+        for xml in (
+            marker.replace(' message="true"', ""),
+            marker.replace('type="skipped"', 'type="todo"'),
+            marker.replace('classname="test"', 'classname="extras"'),
+            marker.replace('<skipped type="skipped" message="true"/>', '<failure/>'),
+            marker.replace('</testcase>', '<error/></testcase>'),
+            marker.replace('<skipped type="skipped" message="true"/>',
+                           '<skipped type="skipped" message="true"><x/></skipped>'),
+        ):
+            with self.subTest(xml=xml):
+                self.assertIn("INVALID:", self.cli(2, self.put(f"<testsuites>{xml}</testsuites>")))
+                self.assertFalse(self.receipt.exists())
+        report = self.put(f'<testsuites skipped="0">{marker}</testsuites>')
+        self.assertIn("inconsistent skipped count", self.cli(2, report))
+        self.assertFalse(self.receipt.exists())
+
     def test_partition_and_order(self):
         first = EXAMPLES / "partial.xml"
         second = self.put("<testsuites>" + first.read_text().replace("empty", "total")

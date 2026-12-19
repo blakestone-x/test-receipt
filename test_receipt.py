@@ -145,17 +145,36 @@ def position(report, suite, case):
     return f"report {report}, suite {suite}, testcase {case}"
 
 
+def check_unscoped_node_skip(case):
+    # Node reports an entirely skipped describe block outside any named
+    # testsuite. A skipped top-level test can have the same shape. Count the
+    # explicit skip but do not assign it to a suite or infer testcase coverage.
+    skipped = case.find("skipped")
+    require(
+        case.attrib.keys() == {"name", "classname", "time", "file"}
+        and case.get("classname") == "test"
+        and all(case.get(field).strip() for field in ("name", "time", "file"))
+        and len(case) == 1
+        and skipped is not None
+        and skipped.attrib.keys() == {"type", "message"}
+        and skipped.get("type") == "skipped",
+        "testcase outside a named testsuite; group tests in a suite",
+    )
+    outcome(case)  # Still enforce the usual text and nesting rules.
+
+
 def inspect_report(data, seen, report_number):
     root = ET.fromstring(data, parser=ET.XMLParser(target=LimitedTree()))
     require(root.tag in {"testsuite", "testsuites"}, "unsupported JUnit root")
-    if root.tag == "testsuites":
-        require(root.find("testcase") is None,
-                "testcase outside a named testsuite; group tests in a suite")
-        container(root, {"testsuite"})
-        require(len(root), "empty report")
     total = Counter()
+    if root.tag == "testsuites":
+        container(root, {"testsuite", "testcase"})
+        require(len(root), "empty report")
+        for case in root.findall("testcase"):
+            check_unscoped_node_skip(case)
+            total["skipped"] += 1
     all_todo_failures = 0
-    suites = [root] if root.tag == "testsuite" else root
+    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
     for suite_number, suite in enumerate(suites, 1):
         container(suite, LOGS | {"properties", "testcase"})
         counts = Counter()
