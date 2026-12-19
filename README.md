@@ -98,10 +98,10 @@ itself does not require pytest.
 
 Tested with Node 24.24.0. Put cases inside one level of named `describe`
 blocks. Top-level tests produce cases without a suite; nested suites aren't
-supported either. As an exception, an explicit Node-style unscoped skip (as
-emitted by a skipped `describe` block) can produce a blocked receipt. It
-adds one skip and supplies no test identity or coverage; the XML alone
-does not say whether a suite or a top-level test was skipped. For example,
+supported either. As an exception, an explicit Node-style unscoped skip or TODO can produce a blocked receipt.
+A skipped `describe` and a skipped top-level test can look identical in XML.
+Each marker adds one skip and supplies no test identity or coverage. A failing
+TODO must also match the overlapping outcome rule below. For example,
 save this as `cart.test.cjs`:
 
 ```js
@@ -149,7 +149,7 @@ Create never overwrites or removes that file for you.
 ## Scope
 
 - Flat `testsuite` or `testsuites` with direct suites and the unscoped Node
-  skip exception above. Every suite must have cases. No namespaces, DOCTYPE, duplicate report digests or repeated identities
+  skip/TODO exceptions above. Every suite must have cases. No namespaces, DOCTYPE, duplicate report digests or repeated identities
   (including retries across shards). Duplicate identities show both locations
   using 1-based report, suite and testcase positions. Pytest may emit two XML
   cases for one test when both the test body and teardown fail; this remains

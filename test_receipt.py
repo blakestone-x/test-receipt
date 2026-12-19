@@ -147,33 +147,36 @@ def position(report, suite, case):
 
 def check_unscoped_node_skip(case):
     # Node reports an entirely skipped describe block outside any named
-    # testsuite. A skipped top-level test can have the same shape. Count the
-    # explicit skip but do not assign it to a suite or infer testcase coverage.
+    # testsuite. Top-level skips and TODOs also lack a suite. Their explicit
+    # markers block the receipt without supplying a reviewed test identity.
     skipped = case.find("skipped")
     require(
-        case.attrib.keys() == {"name", "classname", "time", "file"}
+        case.attrib.keys() - {"failure"} == {"name", "classname", "time", "file"}
         and case.get("classname") == "test"
         and all(case.get(field).strip() for field in ("name", "time", "file"))
-        and len(case) == 1
+        and len(case) in (1, 2)
         and skipped is not None
         and skipped.attrib.keys() == {"type", "message"}
-        and skipped.get("type") == "skipped",
+        and skipped.get("type") in {"skipped", "todo"},
         "testcase outside a named testsuite; group tests in a suite",
     )
-    outcome(case)  # Still enforce the usual text and nesting rules.
+    result, todo_failure = outcome(case)
+    require(result == "skipped" and len(case) == 1 + todo_failure,
+            "unsupported unscoped skip or TODO details")
+    return todo_failure
 
 
 def inspect_report(data, seen, report_number):
     root = ET.fromstring(data, parser=ET.XMLParser(target=LimitedTree()))
     require(root.tag in {"testsuite", "testsuites"}, "unsupported JUnit root")
     total = Counter()
+    all_todo_failures = 0
     if root.tag == "testsuites":
         container(root, {"testsuite", "testcase"})
         require(len(root), "empty report")
         for case in root.findall("testcase"):
-            check_unscoped_node_skip(case)
+            all_todo_failures += check_unscoped_node_skip(case)
             total["skipped"] += 1
-    all_todo_failures = 0
     suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
     for suite_number, suite in enumerate(suites, 1):
         container(suite, LOGS | {"properties", "testcase"})

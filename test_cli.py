@@ -466,13 +466,32 @@ class ReceiptTest(unittest.TestCase):
                 self.assertIn("skipped=1", output)
                 self.receipt.unlink()
 
+    def test_node_unscoped_todos_block_without_identity_coverage(self):
+        # Minimized Node 24 output: an ordinary TODO and an expected failure.
+        report = self.put(
+            '<testsuites tests="3" skipped="2" failures="1">'
+            '<testsuite name="cart"><testcase classname="cart" name="total"/></testsuite>'
+            '<testcase name="pending" time="0" classname="test" file="cart.cjs">'
+            '<skipped type="todo" message="true"/></testcase>'
+            '<testcase name="expected failure" time="0" classname="test" file="cart.cjs" failure="fixture">'
+            '<skipped type="todo" message="known"/>'
+            '<failure type="testCodeFailure" message="fixture"/></testcase>'
+            '</testsuites>'
+        )
+        expected = self.put('[["cart","cart","total"]]', "policy.json")
+        self.assertIn("passed=1 failures=0 errors=0 skipped=2",
+                      self.cli(1, report, expected=expected))
+        result = json.loads(self.receipt.read_text(encoding="utf-8"))
+        self.assertEqual((result["missing"], result["unexpected"]), (0, 0))
+        self.cli(1, report, expected=expected, action="verify")
+
     def test_only_exact_unscoped_skip_shape_is_accepted(self):
         marker = ('<testcase name="extras" time="0.000070" classname="test" '
                   'file="/fixture/cart.test.cjs"><skipped type="skipped" message="true"/>'
                   '</testcase>')
         for xml in (
             marker.replace(' message="true"', ""),
-            marker.replace('type="skipped"', 'type="todo"'),
+            marker.replace('type="skipped"', 'type="unknown"'),
             marker.replace('classname="test"', 'classname="extras"'),
             marker.replace('<skipped type="skipped" message="true"/>', '<failure/>'),
             marker.replace('</testcase>', '<error/></testcase>'),
