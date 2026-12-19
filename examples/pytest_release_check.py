@@ -1,4 +1,4 @@
-"""Run three fictional pytest release checks; requires pytest already installed."""
+"""Exercise a fictional pytest release check; requires pytest already installed."""
 
 from importlib.util import find_spec
 import json
@@ -33,18 +33,22 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+def run_pytest(cwd, *options):
+    env = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS"):
+        env.pop(key, None)
+    return run(cwd, [
+        "-m", "pytest", "-q", "-c", "pytest.ini", "-p", "no:cacheprovider",
+        "-o", "junit_family=xunit2", "test_checkout.py", *options,
+    ], env)
+
+
 def example(cwd, title, code, missing, errors, *, tests=TESTS, select=()):
     cwd.mkdir()
     (cwd / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (cwd / "test_checkout.py").write_text(tests, encoding="utf-8")
     (cwd / "expected.json").write_text(json.dumps(EXPECTED), encoding="utf-8")
-    env = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
-    for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS"):
-        env.pop(key, None)
-    runner = run(cwd, [
-        "-m", "pytest", "-q", "-c", "pytest.ini", "-p", "no:cacheprovider",
-        "-o", "junit_family=xunit2", "--junitxml=run.xml", "test_checkout.py", *select,
-    ], env)
+    runner = run_pytest(cwd, "--junitxml=run.xml", *select)
     require(runner.returncode == code and (cwd / "run.xml").is_file(),
             f"{title}: expected pytest exit {code} and a JUnit file.")
 
@@ -66,11 +70,29 @@ def example(cwd, title, code, missing, errors, *, tests=TESTS, select=()):
     print(f"{title}: {verified.stdout.strip()}")
 
 
+def no_report(cwd, fresh, title, code, *, write_xml, select=()):
+    # Re-run from the same checkout where a prior run left run.xml. Only
+    # consider the destination for this attempt, never the old report.
+    fresh.mkdir()
+    xml = fresh / "run.xml"
+    report_option = (f"--junitxml={xml}",) if write_xml else ()
+    runner = run_pytest(cwd, *report_option, *select)
+    require(runner.returncode == code and not xml.exists(),
+            f"{title}: expected pytest exit {code} and no JUnit file.")
+    # No current report, so there is nothing for the verifier to read.
+    print(f"{title}: NO CURRENT XML; no receipt (runner_exit={runner.returncode})")
+
+
 def main():
     require(find_spec("pytest") is not None, "This example requires pytest in the current environment.")
     with tempfile.TemporaryDirectory(prefix="test-receipt-pytest-") as directory:
         root = Path(directory)
-        example(root / "complete", "Complete", 0, 0, 0)
+        complete = root / "complete"
+        example(complete, "Complete", 0, 0, 0)
+        no_report(complete, root / "startup-refusal", "Runner usage error", 4,
+                  write_xml=True, select=("--fictional-unsupported-option",))
+        no_report(complete, root / "no-reporter", "Reporter not enabled", 0,
+                  write_xml=False, select=("-k", "test_empty"))
         example(root / "deselected", "Deselected", 0, 1, 0, select=("-k", "test_empty"))
         example(root / "collection", "Collection failure", 2, 2, 1,
                 tests='raise RuntimeError("fictional collection failure")\n')

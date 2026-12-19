@@ -40,7 +40,8 @@ check create "$out/skipped.json" examples/skipped.xml --revision "$a"
    entry is an exact, case-sensitive `[suite name, classname, testcase name]`
    triple. All fields must be nonblank strings. Review changes independently;
    generating the list from today's XML defeats the missing-test check.
-2. After the test run, record the full tested commit ID from a trusted source.
+2. [Capture fresh reports](#capture-each-run-in-a-fresh-directory) for each
+   invocation and record the full tested commit ID from a trusted source.
    Supply one or more report files. Options may appear between report paths;
    use `--` before any report paths that start with a hyphen. For example:
    ```sh
@@ -103,6 +104,31 @@ matches the supplied reports, policy, declared revision, and any supplied
 runner exit; it does not authenticate their origin or associate them with
 a run, job, or attempt.
 
+## Capture each run in a fresh directory
+
+A runner can leave existing XML untouched if it stops early or reporting is
+disabled. An old full report plus a new zero exit (for example, a deselected
+pytest run without XML output enabled) can verify as PASS. The receipt checks
+the values supplied; it doesn't know which invocation produced the XML.
+
+In a POSIX shell, give each invocation a new output directory. Never fall back
+to an earlier report if the current destination is empty or missing:
+
+```sh
+out=$(mktemp -d) || exit 2
+runner=0
+python3 -m pytest --junitxml="$out/run.xml" || runner=$?
+if [ ! -s "$out/run.xml" ]; then
+  printf 'No current JUnit XML; no receipt (runner_exit=%s)\n' "$runner" >&2
+  exit 2
+fi
+python3 test_receipt.py create "$out/run.json" "$out/run.xml" \
+  --revision "$TESTED_SHA" --expected expected.json --runner-exit "$runner"
+```
+
+Keep the original report, receipt, and runner exit together. A fresh path
+prevents accidental reuse; it doesn't authenticate run or attempt identity.
+
 ## Exercise the release check with pytest
 
 If you already have pytest installed, run the fictional end-to-end example:
@@ -112,9 +138,11 @@ python3 examples/pytest_release_check.py
 ```
 
 It uses an independently written expected list and captures the real runner
-exit for three fresh runs. A complete match passes. A deselected test blocks
+exit. A complete match passes. A deselected test with fresh XML blocks
 although pytest exits 0. A collection failure records the error but supplies
 neither expected identity. Both blocked receipts still verify as blocked.
+A separate usage error and a zero exit without XML produce no receipt, even
+though an earlier passing report still exists in the checkout.
 
 The example uses temporary files, prints counts rather than test identities,
 and makes no network calls. It was checked with pytest 9.2.0. Test Receipt
