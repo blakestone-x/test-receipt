@@ -148,6 +148,49 @@ The example uses temporary files, prints counts rather than test identities,
 and makes no network calls. It was checked with pytest 9.2.0. Test Receipt
 itself does not require pytest.
 
+## GitLab CI copy-in example
+
+[examples/gitlab-ci.yml](examples/gitlab-ci.yml) is a manual copy-in recipe,
+not enabled in this repository. Use a runner that already has Python 3.10+
+and pytest. Copy the job to your project's `.gitlab-ci.yml` with the
+example scripts and checker available at their repository paths. For a real
+release, replace the fictional tests and independently review the expected
+identities.
+
+The [GitLab JUnit report](https://docs.gitlab.com/ci/testing/unit_test_reports/)
+is for display. The job status comes from the script, which propagates the
+gate exit code; the recorded pytest exit is also printed and saved separately.
+[Always-upload artifacts](https://docs.gitlab.com/ci/yaml/#artifactswhen)
+retain the generated XML, receipt (even when blocked), expected list and
+runner status on pass or failure, subject to runner upload/timeout limits.
+If there's no current XML, the job fails without a receipt or a JUnit view.
+Do not cache or reuse the output directory.
+
+Run the same script locally from the repository root with pytest already
+available. Run the commands individually; the last three deliberately fail.
+
+```sh
+sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # fictional local revision
+out=$(mktemp -d)
+python3 examples/gitlab_gate.py --revision "$sha" --out "$out/full"
+python3 examples/gitlab_gate.py --revision "$sha" --out "$out/partial" --scenario deselected
+python3 examples/gitlab_gate.py --revision "$sha" --out "$out/no-xml" --scenario missing-xml
+python3 examples/gitlab_gate.py --revision "$sha" --out "$out/collection" --scenario collection-error
+```
+
+| Scenario | pytest exit | Gate exit | Evidence |
+| --- | ---: | ---: | --- |
+| Complete | 0 | 0 | XML and passing receipt |
+| Deselected | 0 | 1 | XML and blocked receipt |
+| Missing XML | 0 | 2 | Runner status saved; no XML or receipt |
+| Collection failed | 2 | 1 | XML and blocked receipt |
+
+To verify a retained receipt, use the original XML, an independently
+reviewed expected list and target revision, and the runner exit retained in
+`runner-exit.txt`. Artifact retention and the supplied exit/revision are
+not proof of what ran. The script was smoke-tested locally, not on a hosted
+GitLab runner.
+
 ## Node's built-in JUnit reporter
 
 Tested with Node 24.24.0. Put cases inside one level of named `describe`

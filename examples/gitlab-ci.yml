@@ -1,0 +1,15 @@
+# Copy into a GitLab project only if you want to run the fictional example.
+# The selected runner must already have Python 3.10+ and pytest.
+test_receipt:
+  stage: test
+  variables:
+    GIT_STRATEGY: clone
+  script:
+    - python3 examples/gitlab_gate.py --revision "$CI_COMMIT_SHA"
+  allow_failure: false
+  artifacts:
+    when: always
+    paths:
+      - test-receipt-artifacts/
+    reports:
+      junit: test-receipt-artifacts/run.xml
