@@ -1,0 +1,9 @@
+{
+  "total_count": 4,
+  "jobs": [
+    {"id": 4, "run_id": 707, "run_attempt": 2, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "Test (Windows)", "status": "completed", "conclusion": "success"},
+    {"id": 5, "run_id": 707, "run_attempt": 2, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "Package", "status": "completed", "conclusion": "success"},
+    {"id": 6, "run_id": 707, "run_attempt": 2, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "Package", "status": "completed", "conclusion": "skipped"},
+    {"id": 7, "run_id": 707, "run_attempt": 2, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "Artifact check", "status": "queued", "conclusion": null}
+  ]
+}

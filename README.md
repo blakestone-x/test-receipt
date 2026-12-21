@@ -300,3 +300,48 @@ Create never overwrites or removes that file for you.
 Run the CLI regression suite with `python3 -m unittest -v`.
 
 [MIT](LICENSE)
+
+## Offline GitHub Actions attempt handoff
+
+A green rerun and a partial log archive do not show which jobs were listed in
+each attempt. GitHub may rerun dependent jobs, and a partial rerun's archive
+contains only rerun jobs. Use separately saved JSON from the
+[attempt-specific jobs endpoint](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt):
+`GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs?per_page=100`.
+Use a complete, nonempty single page for each supplied attempt (at most 100
+jobs, 4 MiB per file). Don't use the generic run jobs endpoint or a logs
+archive. The tool reads local JSON only; it makes no requests and never
+downloads logs or runs jobs.
+
+```sh
+python3 actions_attempt_receipt.py examples/actions-attempt/older.json \
+  examples/actions-attempt/latest.json --older-attempt 1 --latest-attempt 2 --show-jobs
+```
+
+In this fictional example, one Windows label was listed in each attempt,
+first with a failure and later a success. The earlier Linux success wasn't
+listed in the latest supplied snapshot. Two records share the later
+`Package` label, so neither is selected as a match. The new `Artifact check`
+is still queued. These are recorded observations, not an inherited result or
+a claim about what executed. The input header must contain `total_count` and
+`jobs`; each job needs an ID, run ID, head SHA, name, status and conclusion
+(which can be null). The lists must agree on run ID and revision, and any
+`run_attempt` present must agree with the caller's declared attempt number.
+The output shows how many rows had that field. This does not authenticate
+the snapshots or establish which attempt is actually latest.
+
+The default handoff shows only counts. Add `--json` for the deterministic
+`test-receipt-actions-attempt/v1` result; include exact job names and recorded
+statuses/conclusions only with `--show-jobs`. Counts are by exact display
+label, not job ID. A unique exact label on each side is not proof of the same
+logical job (for example, reusable workflows can share display names).
+Different labels are not guessed to be renames. Older-only means not
+observed in the newer supplied response, not confirmed skipped, retained
+or rerun. A valid comparison exits 0 even when labels are ambiguous, jobs
+fail, or the newest supplied snapshot is still in progress. Invalid inputs
+exit 2 with no report. This helper does not issue or verify a JUnit test
+receipt; use the test gate above for test coverage and outcomes.
+
+GitHub documents [rerunning jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+and [partial log archives](https://docs.github.com/en/actions/how-tos/monitor-workflows/use-workflow-run-logs)
+separately.
