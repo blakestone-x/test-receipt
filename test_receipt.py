@@ -303,10 +303,17 @@ def inspect_report(data, seen, seen_failed_files, report_number):
 
 
 def evaluate(args):
+    result, missing, unexpected, _ = evaluate_with_outcomes(args, None)
+    return result, missing, unexpected
+
+
+def evaluate_with_outcomes(args, expected):
+    """Reuse a loaded policy across runs, or load it after checking the CLI inputs."""
     require(re.fullmatch(r"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?", args.revision),
             "revision must be 40 or 64 hexadecimal digits")
     require(len(args.reports) <= MAX_REPORTS, "too many reports")
-    expected = policy(args.expected)
+    if expected is None:
+        expected = policy(args.expected)
     seen, seen_failed_files, hashes, counts = {}, set(), set(), Counter()
     remaining = MAX_BYTES
     for report_number, path in enumerate(args.reports, 1):
@@ -316,8 +323,10 @@ def evaluate(args):
         require(digest not in hashes, "duplicate report")
         hashes.add(digest)
         counts.update(inspect_report(data, seen, seen_failed_files, report_number))
-    identities = {key for collection_outcome, key in seen if not collection_outcome}
-    missing, unexpected = expected - identities, identities - expected
+    # Collection records and unscoped Node results count toward the receipt,
+    # but neither is a test identity that can be paired across runs.
+    outcomes = {key: status for (collection, key), (_, status) in seen.items() if not collection}
+    missing, unexpected = expected - outcomes.keys(), outcomes.keys() - expected
     result = {
         "schema": "test-receipt/v1",
         "revision": args.revision.lower(),
@@ -334,7 +343,19 @@ def evaluate(args):
         result["schema"] = "test-receipt/v2"
         result["runner_exit"] = args.runner_exit
         result["pass"] = result["pass"] and args.runner_exit == 0
-    return result, missing, unexpected
+    return result, missing, unexpected, outcomes
+
+
+def receipt_changes(saved, result):
+    require(isinstance(saved, dict), "invalid receipt fields")
+    if saved.get("schema") == "test-receipt/v2":
+        require("runner_exit" in result,
+                "this receipt requires --runner-exit from the original run")
+    elif saved.get("schema") == "test-receipt/v1":
+        require("runner_exit" not in result,
+                "this receipt did not record --runner-exit")
+    require(saved.keys() == result.keys(), "invalid receipt fields")
+    return [key for key in result if canonical(saved[key]) != canonical(result[key])]
 
 
 def write_receipt(path, result):
@@ -375,16 +396,7 @@ def main():
         if args.action == "create":
             write_receipt(args.receipt, result)
         else:
-            saved = load_json(args.receipt)
-            require(isinstance(saved, dict), "invalid receipt fields")
-            if saved.get("schema") == "test-receipt/v2":
-                require(args.runner_exit is not None,
-                        "this receipt requires --runner-exit from the original run")
-            elif saved.get("schema") == "test-receipt/v1":
-                require(args.runner_exit is None,
-                        "this receipt did not record --runner-exit")
-            require(saved.keys() == result.keys(), "invalid receipt fields")
-            changes = [key for key in result if canonical(saved[key]) != canonical(result[key])]
+            changes = receipt_changes(load_json(args.receipt), result)
             if changes:
                 print("MISMATCH: " + ", ".join(changes), file=sys.stderr)
                 return 1

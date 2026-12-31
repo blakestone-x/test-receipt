@@ -34,6 +34,49 @@ check create "$out/skipped.json" examples/skipped.xml --revision "$a"
 # BLOCK passed=1 failures=0 errors=0 skipped=1 missing=0 unexpected=0
 ```
 
+## Did the failing test pass or disappear?
+
+The runner reports **two passes** and exits zero on both reruns.
+In [replaced.xml](examples/replaced.xml),
+`test_discount` ran instead of the failing `test_total`. In [full.xml](examples/full.xml),
+`test_total` passed. Compare each against [failed.xml](examples/failed.xml).
+
+From the repo root, run these individually in a POSIX shell. The sample
+revision and runner exits are fictional. The first two `record` calls
+exit 1 but still write receipts.
+
+```sh
+out=$(mktemp -d)
+rev=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+record() {
+  python3 test_receipt.py create "$out/$1.json" "examples/$1.xml" \
+    --expected examples/expected.json --revision "$rev" --runner-exit "$2"
+}
+compare() {
+  python3 compare_rerun.py --expected examples/expected.json --revision "$rev" \
+    --before "$out/failed.json" --after "$out/$1.json" \
+    --before-report examples/failed.xml --after-report "examples/$1.xml" \
+    --before-exit 1 --after-exit 0
+}
+record failed 1
+record replaced 0
+record full 0
+compare replaced  # exit 1: failures → missing; one unexpected test
+compare full      # exit 0: failures → passed
+```
+
+The comparison rechecks **both v2 receipts** against the same declared
+revision and expected list. Supply both independently captured runner exits;
+repeat `--before-report` or `--after-report` for additional XML files.
+Invalid input or a mismatch exits **2** with no stdout. Otherwise the
+**after** run determines the exit: **0** for pass, **1** for block.
+
+The counts-only `test-receipt-rerun/v1` JSON summarizes `before` and `after`.
+Each `transitions` row counts expected tests with the same pair of outcomes.
+Unexpected tests count only in the run totals.
+This cannot prove run order, authenticity or a fix. For job lists rather
+than test results, see the [GitHub Actions attempt handoff](#offline-github-actions-attempt-handoff).
+
 ## Use with your own reports
 
 1. Commit a policy like [examples/expected.json](examples/expected.json). Each
