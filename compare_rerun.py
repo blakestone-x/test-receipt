@@ -33,6 +33,57 @@ def verify(receipt, reports, runner_exit, revision, expected):
     return summary, outcomes
 
 
+def markdown(report):
+    gate = "PASS" if report["after"]["pass"] else "BLOCK"
+    failing = {"failures", "errors"}
+    followup = Counter()
+    regressed = total = 0
+    rows = []
+    for row in report["transitions"]:
+        before, after, count = row["before"], row["after"], row["count"]
+        total += count
+        if before in failing:
+            followup[after] += count
+        if before == "passed" and after in failing:
+            regressed += count
+        rows.append(f"| {before} | {after} | {count} |")
+
+    lines = [
+        f"## Rerun result: {gate}",
+        "",
+        f"**Expected tests with a failure or error before: {followup.total()}.** "
+        f"After: {followup['passed']} passed, {followup['failures'] + followup['errors']} still failed or errored, "
+        f"{followup['skipped']} skipped, {followup['missing']} missing.",
+        "",
+        f"**Previously passed, now failed or errored: {regressed}.**",
+        "",
+        f"### Expected tests ({total})",
+        "",
+        "| Before | After | Tests |",
+        "| --- | --- | ---: |",
+        *rows,
+        "",
+        "### All reported outcomes",
+        "",
+        "| Measure | Before | After |",
+        "| --- | ---: | ---: |",
+    ]
+    first, last = report["before"], report["after"]
+    lines.append(f"| Runner exit | {first['runner_exit']} | {last['runner_exit']} |")
+    for key in tr.TOTALS:
+        lines.append(f"| {key.title()} | {first['counts'][key]} | {last['counts'][key]} |")
+    for key in ("missing", "unexpected"):
+        lines.append(f"| {key.title()} | {first[key]} | {last[key]} |")
+    lines.extend([
+        "",
+        "Reported outcomes can include unexpected tests and collection or unscoped results.",
+        "",
+        "**Missing** counts expected tests absent from the run. "
+        "**Unexpected** counts tests outside the expected list.",
+    ])
+    return "\n".join(lines)
+
+
 def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--expected", action=Once, required=True, type=Path, help="shared JSON identity list")
@@ -43,7 +94,11 @@ def main():
                             help="JUnit XML (repeatable)")
         parser.add_argument(f"--{side}-exit", action=Once, required=True, type=int,
                             help="captured runner exit")
+    parser.add_argument("--markdown", action="count", default=0,
+                        help="print a counts-only Markdown summary instead of JSON")
     args = parser.parse_args()
+    if args.markdown > 1:
+        parser.error("repeated --markdown")
 
     stage = "expected policy"
     try:
@@ -57,14 +112,15 @@ def main():
         return 2
 
     pairs = Counter((old.get(key, "missing"), new.get(key, "missing")) for key in expected)
-    print(json.dumps({
+    report = {
         "schema": "test-receipt-rerun/v1",
         "before": before,
         "after": after,
         "transitions": [
             {"before": a, "after": b, "count": count} for (a, b), count in sorted(pairs.items())
         ],
-    }, sort_keys=True))
+    }
+    print(markdown(report) if args.markdown else json.dumps(report, sort_keys=True))
     return 0 if after["pass"] else 1
 
 

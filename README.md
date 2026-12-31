@@ -9,6 +9,10 @@ you supply. Later, verification recomputes the result from the reports, list
 and current revision. No test execution, Git access, network or dependencies.
 Use Python 3.10+.
 
+[Four passes, two failures, both times. What changed?](examples/rerun-review/summary.md)
+One failing test passed, the other disappeared, and two passing tests
+failed. An unexpected pass kept the totals identical.
+
 ## Try it
 
 From the repo root in a POSIX shell, run these individually. The last three
@@ -76,6 +80,43 @@ Each `transitions` row counts expected tests with the same pair of outcomes.
 Unexpected tests count only in the run totals.
 This cannot prove run order, authenticity or a fix. For job lists rather
 than test results, see the [GitHub Actions attempt handoff](#offline-github-actions-attempt-handoff).
+
+### Regenerate the Markdown review
+
+`--markdown` prints a [GitHub-friendly report](examples/rerun-review/summary.md)
+instead of JSON. Both receipts still have to verify, and exit codes are
+unchanged. The table pairs only the six expected tests; the unexpected
+pass counts in the reported totals.
+
+Run from the repo root in a POSIX shell. Both fictional runners exited 1.
+The two `create` commands and the comparison each exit **1** (blocked).
+The example checks all three statuses and compares the temporary report
+byte for byte. A match verifies the example, not a fix.
+
+```sh
+(
+  set -e
+  out=$(mktemp -d)
+  demo=examples/rerun-review
+  rev=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  expect_block() {
+    code=0
+    "$@" || code=$?
+    if [ "$code" -eq 0 ]; then echo "Expected a block" >&2; exit 1; fi
+    [ "$code" -eq 1 ] || exit "$code"
+  }
+  for run in before after; do
+    expect_block python3 -B test_receipt.py create "$out/$run.json" "$demo/$run.xml" \
+      --expected "$demo/expected.json" --revision "$rev" --runner-exit 1
+  done
+  expect_block python3 -B compare_rerun.py --markdown \
+    --expected "$demo/expected.json" --revision "$rev" \
+    --before "$out/before.json" --before-report "$demo/before.xml" --before-exit 1 \
+    --after "$out/after.json" --after-report "$demo/after.xml" --after-exit 1 > "$out/summary.md"
+  cmp "$demo/summary.md" "$out/summary.md"
+  cat "$out/summary.md"
+)
+```
 
 ## Use with your own reports
 

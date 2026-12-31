@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="cart" tests="6" failures="2" errors="0" skipped="0">
+  <testcase classname="Checkout" name="test_coupon_applies_once">
+    <failure type="AssertionError" message="Expected one discount line, found two"/>
+  </testcase>
+  <testcase classname="Checkout" name="test_expired_coupon_rejected">
+    <failure type="AssertionError" message="Expired coupon reduced the total"/>
+  </testcase>
+  <testcase classname="Checkout" name="test_free_shipping_at_threshold"/>
+  <testcase classname="Checkout" name="test_tax_after_discount"/>
+  <testcase classname="Checkout" name="test_empty_cart_cannot_submit"/>
+  <testcase classname="Checkout" name="test_quantity_updates_subtotal"/>
+</testsuite>

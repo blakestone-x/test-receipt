@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="cart" tests="6" failures="2" errors="0" skipped="0">
+  <testcase classname="Checkout" name="test_coupon_applies_once"/>
+  <testcase classname="Checkout" name="test_free_shipping_at_threshold">
+    <failure type="AssertionError" message="Expected free shipping, charged 495 cents"/>
+  </testcase>
+  <testcase classname="Checkout" name="test_tax_after_discount">
+    <failure type="AssertionError" message="Tax used the undiscounted subtotal"/>
+  </testcase>
+  <testcase classname="Checkout" name="test_empty_cart_cannot_submit"/>
+  <testcase classname="Checkout" name="test_quantity_updates_subtotal"/>
+  <testcase classname="Checkout" name="test_gift_wrap_fee"/>
+</testsuite>

@@ -1,0 +1,8 @@
+[
+  ["cart", "Checkout", "test_coupon_applies_once"],
+  ["cart", "Checkout", "test_expired_coupon_rejected"],
+  ["cart", "Checkout", "test_free_shipping_at_threshold"],
+  ["cart", "Checkout", "test_tax_after_discount"],
+  ["cart", "Checkout", "test_empty_cart_cannot_submit"],
+  ["cart", "Checkout", "test_quantity_updates_subtotal"]
+]

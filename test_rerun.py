@@ -45,9 +45,9 @@ class RerunTest(unittest.TestCase):
             args.extend([f"--{side}-report", report])
         return args + [f"--{side}-exit", str(runner or 0)]
 
-    def compare(self, code, after, before=None):
-        result = self.cli("compare_rerun.py", "--expected", POLICY, "--revision", REV,
-                          *(before or self.before), *after)
+    def compare(self, code, after, before=None, *, policy=POLICY, markdown=False):
+        result = self.cli("compare_rerun.py", "--expected", policy, "--revision", REV,
+                          *(before or self.before), *after, *(["--markdown"] if markdown else []))
         self.assertEqual(result.returncode, code, result.stderr)
         for marker in ("PRIVATE", "Checkout", "test_total", "test_empty", REV, "Traceback"):
             self.assertNotIn(marker, result.stdout + result.stderr)
@@ -56,11 +56,37 @@ class RerunTest(unittest.TestCase):
             self.assertTrue(result.stderr)
             return
         self.assertEqual(result.stderr, "")
+        if markdown:
+            return result.stdout
         data = json.loads(result.stdout)
         self.assertEqual(data["schema"], "test-receipt-rerun/v1")
         self.assertEqual(set(data), {"schema", "before", "after", "transitions"})
         self.assertIs(data["after"]["pass"], code == 0)
         return data
+
+    def test_markdown_matches_example_without_exposing_test_details(self):
+        demo = EXAMPLES / "rerun-review"
+        policy = demo / "expected.json"
+        before = self.create("before", demo / "before.xml", runner=1, policy=policy)
+        after = self.create("after", demo / "after.xml", runner=1, policy=policy)
+        text = self.compare(1, after, before, policy=policy, markdown=True)
+        self.assertEqual(text, (demo / "summary.md").read_text(encoding="utf-8"))
+        self.assertIn("After: 1 passed, 0 still failed or errored, 0 skipped, 1 missing.", text)
+        self.assertIn("Previously passed, now failed or errored: 2.", text)
+        for marker in ("test_coupon", "test_gift_wrap", "AssertionError", "discount line", "before.xml"):
+            self.assertNotIn(marker, text)
+
+    def test_markdown_keeps_runner_gate_and_withholds_unverified_summary(self):
+        passed = self.create("after", FULL)
+        self.assertIn("## Rerun result: PASS", self.compare(0, passed, markdown=True))
+        blocked = self.create("after", FULL, runner=7)
+        text = self.compare(1, blocked, markdown=True)
+        self.assertIn("## Rerun result: BLOCK", text)
+        self.assertIn("After: 1 passed", text)
+        self.assertIn("| Runner exit | 1 | 7 |", text)
+        self.compare(2, blocked[:-1] + ["0"], markdown=True)
+        self.failed.write_bytes(self.failed.read_bytes() + b"\n")
+        self.compare(2, passed, markdown=True)
 
     def test_two_passes_do_not_prove_the_failed_test_returned(self):
         fixed = self.compare(0, self.create("after", FULL))
